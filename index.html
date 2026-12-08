@@ -1,0 +1,775 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Planning ouvriers</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+  body { font-family: Segoe UI, sans-serif; margin: 0; display: flex; height: 100vh; color: #222; background: #fff; }
+  aside { width: 300px; border-right: 1px solid #ccc; padding: 12px; overflow: auto; background: #f6f6f6; }
+  main { flex: 1; padding: 12px; overflow: auto; }
+  h2 { font-size: 15px; margin: 16px 0 6px; }
+  .row { display: flex; gap: 4px; margin-bottom: 4px; align-items: center; }
+  .row input, .row select { flex: 1; min-width: 0; }
+  details { margin: 4px 0; font-size: 14px; }
+  .aff { border-left: 6px solid; background: #fff; padding: 6px; margin-bottom: 8px; }
+  .aff b { display: flex; justify-content: space-between; }
+  .act { cursor: pointer; padding: 3px 6px; margin: 2px 0; border-radius: 3px; display: flex; justify-content: space-between; }
+  .act:hover { background: #eee; }
+  .act.sel { outline: 2px solid #000; background: #ffd; }
+  #boxAbs { background: #fff; padding: 6px; border-left: 6px solid #ff9a9a; }
+  #boxAbs.actif { outline: 2px solid #000; background: #ffd; }
+  .x { cursor: pointer; color: #a00; border: 0; background: none; }
+  .x:disabled { color: #ccc; cursor: default; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  th, td { border: 1px solid #bbb; padding: 4px; vertical-align: top; }
+  th:first-child, td:first-child { width: 140px; }
+  td.cell { height: 60px; cursor: pointer; }
+  td.cell:hover { background: #f0f8ff; }
+  td.we { background: #f3f3f3; }
+  td.trou { background: #fff1dc; }
+  .debSem { border-left: 3px solid #555; }
+  .tag { font-size: 12px; padding: 2px 4px; margin-bottom: 2px; border-radius: 3px; color: #000; cursor: grab; }
+  .tag small { display: block; font-size: 15px; font-weight: 600; }
+  .tag.abs { font-weight: 600; cursor: pointer; }
+  .tag:hover { text-decoration: line-through; outline: 1px solid #a00; }
+  .tag.conflit { outline: 2px solid #d00; }
+  .tag.conflit::before { content: '⚠ '; }
+  .note { font-size: 12px; font-style: italic; color: #333; background: #fffbe0; border-radius: 3px; padding: 1px 3px; }
+  /* Vue 4 semaines : cases compactes, l'action est dans l'info-bulle */
+  table.compact { min-width: 1500px; }
+  table.compact td.cell { height: 40px; padding: 2px; }
+  table.compact th { font-size: 11px; }
+  table.compact .tag { font-size: 10px; padding: 1px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  table.compact .tag small { display: none; }
+  /* Vue par affaire */
+  table.vueAff { table-layout: auto; }
+  table.vueAff th:first-child, table.vueAff td:first-child { width: auto; }
+  table.vueAff td.num { text-align: right; white-space: nowrap; }
+  table.vueAff tr.ssAct td:first-child { padding-left: 24px; }
+  td.cell.survol { background: #d6ecff; outline: 2px dashed #3a8ee6; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  #hint { color: #555; font-size: 13px; }
+  dialog { width: min(800px, 95vw); max-height: 85vh; }
+  #listeJ div { padding: 3px 0; border-bottom: 1px solid #eee; font-size: 14px; }
+  /* Marge 0 : le navigateur n'a plus de place pour son en-tête/pied (adresse file://, date) ; la marge est mise sur body */
+  @page { size: A3 landscape; margin: 0; }
+  @media print { * { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+  /* Mise en page impression : classe posée juste avant l'impression pour pouvoir mesurer la hauteur */
+  body.impr aside, body.impr .bar button, body.impr .bar input, body.impr .bar select, body.impr #hint { display: none; }
+  body.impr { display: block; height: auto; padding: 10mm; }
+  body.impr main { padding: 0; overflow: visible; }
+  body.impr #titreSem { font-size: 30px; }
+  body.impr td.cell { height: 34px; }
+  body.impr td.trou { background: none; }
+  body.impr .tag.conflit { outline: none; }
+  body.impr .tag.conflit::before { content: ''; }
+  body.impr.samVide .sam { display: none; }
+  body.impr #lblFonc, body.impr.sansFonction .fonction { display: none; }
+  /* Case « Fonctions » cochée : le message « Planning théorique… » n'est pas imprimé */
+  body.impr:not(.sansFonction) #piedPdf { display: none !important; }
+  .fonction { display: block; font-size: 12px; color: #555; font-weight: normal; }
+  #piedPdf { display: none; }
+  body.impr #piedPdf { display: block; text-align: center; font-size: 28px; font-style: italic; margin-top: 14px; }
+  /* Écran de connexion */
+  #connexion { margin: auto; padding: 24px; border: 1px solid #ccc; border-radius: 6px; display: flex; flex-direction: column; gap: 8px; width: 280px; }
+  #connexion input, #connexion button { font-size: 16px; padding: 6px; }
+  body.horsLigne aside, body.horsLigne main, body:not(.horsLigne) #connexion { display: none; }
+  #moi { font-size: 13px; margin-bottom: 6px; }
+  /* Téléphone / tablette : la liste passe au-dessus, la grille défile horizontalement */
+  @media (max-width: 900px) {
+    body:not(.impr) { flex-direction: column; height: auto; }
+    body:not(.impr) aside { width: auto; border-right: 0; border-bottom: 1px solid #ccc; max-height: 45vh; }
+    body:not(.impr) main { overflow-x: auto; }
+    body:not(.impr) table { min-width: 760px; }
+        body:not(.impr) th:first-child, body:not(.impr) td:first-child { position: sticky; left: 0; background: #fff; z-index: 1; width: 110px; }
+  }
+</style>
+</head>
+<body class="horsLigne">
+<form id="connexion" onsubmit="event.preventDefault(); seConnecter()">
+  <h2 style="margin:0">Planning ouvriers</h2>
+  <input id="email" type="email" placeholder="Adresse e-mail" autocomplete="username" required>
+  <input id="mdp" type="password" placeholder="Mot de passe" autocomplete="current-password" required>
+  <button>Se connecter</button>
+  <div id="msgCnx" style="color:#a00;font-size:14px"></div>
+</form>
+<aside>
+  <div id="moi"></div>
+  <div id="presence" style="font-size:13px;color:#2a7a2a;margin-bottom:6px"></div>
+  <h2>Ouvriers</h2>
+  <div class="row"><input id="nouvOuv" placeholder="Nom de l'ouvrier"><input id="nouvFonc" placeholder="Fonction" list="fonctions"><button onclick="ajoutOuvrier()">+</button></div>
+  <datalist id="fonctions"></datalist>
+  <div id="listeOuv"></div>
+
+  <h2>Absences</h2>
+  <div id="boxAbs">
+    <div class="row"><select id="motifAbs" onchange="choisirAbsence()"></select>
+      <select id="periodeAbs" onchange="choisirAbsence()"><option value="J">Journée</option><option value="M">Matin</option><option value="A">Après-midi</option></select></div>
+    <div class="row"><button style="flex:1" onclick="choisirAbsence()">Placer cette absence en cliquant</button></div>
+    <details><summary>Poser sur une période</summary>
+      <div class="row"><select id="perOuv"></select></div>
+      <div class="row">du <input type="date" id="perDu"> au <input type="date" id="perAu"></div>
+      <div class="row"><button style="flex:1" onclick="poserPeriode()">Poser (du lundi au vendredi)</button></div>
+    </details>
+    <details><summary>Récapitulatif du mois (Excel)</summary>
+      <div class="row"><input type="month" id="moisRecap"><button onclick="recapAbsences()">Télécharger</button></div>
+    </details>
+  </div>
+
+  <h2>Affaires et actions</h2>
+  <div class="row"><input id="nouvAff" placeholder="Nouvelle affaire"><button onclick="ajoutAffaire()">+</button></div>
+  <div class="row"><input id="cherche" type="search" placeholder="🔍 Chercher une affaire ou une action" oninput="rendu()"></div>
+  <div id="listeAff"></div>
+
+  <h2>Sauvegarde</h2>
+  <div class="row">
+    <button onclick="exporter()">Enregistrer une copie</button>
+    <button id="btnImport" hidden onclick="document.getElementById('fic').click()">Importer un fichier</button>
+    <input type="file" id="fic" accept=".json" hidden onchange="importer(this.files[0]); this.value = ''">
+  </div>
+</aside>
+<main>
+  <div class="bar">
+    <select id="vue" onchange="vue = this.value; recharger()">
+      <option value="semaine">Semaine</option><option value="mois">4 semaines</option><option value="affaires">Par affaire</option></select>
+    <button onclick="semaine(-1)">◀</button>
+    <strong id="titreSem"></strong>
+    <button onclick="semaine(1)">▶</button>
+    <button onclick="lundi = debutSemaine(new Date()); recharger()">Aujourd'hui</button>
+    <input type="date" onchange="if (this.value) { lundi = debutSemaine(new Date(this.value + 'T12:00')); recharger() }">
+    <button onclick="exportPdf()">Export PDF</button>
+    <label id="lblFonc"><input type="checkbox" id="fonctionPdf" onchange="changerReglage('fonctionPdf', this.checked)"> Fonctions sur le PDF (sans message)</label>
+    <button id="btnCopier" onclick="copierSemainePrec()" title="Recopie les affaires de la semaine d'avant sur la semaine affichée (sans les absences)">Copier la semaine précédente</button>
+    <button id="btnAnnuler" onclick="annuler()" title="Ctrl+Z">↶ Annuler</button>
+    <button onclick="ouvrirJournal()">Journal</button>
+  </div>
+  <div id="hint"></div>
+  <table id="grille"></table>
+  <p id="piedPdf">Planning théorique : battez-le si vous pouvez 😉 En cas d'avance ou de retard, merci de prévenir le bureau rapidement.</p>
+</main>
+<dialog id="dlgJournal">
+  <div class="row"><b style="flex:1">Journal des modifications (500 dernières)</b>
+    <input id="filtreJ" type="search" placeholder="Filtrer (nom, affaire, date…)" oninput="afficherJournal()">
+    <button onclick="dlgJournal.close()">Fermer</button></div>
+  <div id="listeJ"></div>
+</dialog>
+<script>
+// Base en ligne (Supabase). La clé « publishable » est publique par conception : la sécurité vient des règles RLS
+// (seules les personnes de la table « utilisateurs », connectées, peuvent lire ou écrire ; motifs confidentiels : RH et admin).
+const sb = supabase.createClient('https://smwfxexxsefqdgmityzk.supabase.co', 'sb_publishable_MDDR8X09JTUkSfN9YtciCA_KQ4VFDwd');
+const COULEURS = ['#ffd59e','#b5e3ff','#c8f0c0','#f7c4d8','#e0cdfa','#fff3a0','#c4f0ec','#ffc9b8','#d4e8a0',
+  '#a9c8ff','#ffb3e6','#b8f5d0','#f5d5a8','#cfc3ff','#a8e6e1','#ffe0b3'];
+const GRIS_CLOTURE = '#e3e3e3'; // couleur unique des affaires clôturées
+const JOURS = ['Lun','Mar','Mer','Jeu','Ven','Sam'];
+// Motifs visibles de tous / motifs confidentiels (données de santé : RH et admin seulement, affichés « Absent » aux autres et sur le PDF)
+const MOTIFS_PUBLICS = ['Congés', 'RTT', 'Formation', 'Férié'];
+const MOTIFS_CONFIDENTIELS = ['Maladie', 'Accident du travail', 'Autre absence'];
+const COUL_ABS = { 'Congés': '#ff9a9a', 'RTT': '#ffb37a', 'Formation': '#9fd3ff', 'Férié': '#d6d6d6', 'Absent': '#ff7070' };
+const PERIODES = { J: 'Journée', M: 'Matin', A: 'Après-midi' };
+const ORDRE_P = { J: 0, M: 1, A: 2 };
+// Clé primaire de chaque table, pour retrouver une ligne
+const CLES = { ouvriers: ['id'], affaires: ['id'], actions: ['id'], affectations: ['ouvrier_id', 'jour', 'action_id'],
+  absences: ['ouvrier_id', 'jour', 'periode'], absences_motifs: ['ouvrier_id', 'jour', 'periode'], notes: ['ouvrier_id', 'jour'], reglages: ['cle'] };
+
+// Lignes telles qu'en base (affectations, absences, notes : période affichée seulement), et d = vue arrangée pour l'affichage
+const rows = { ouvriers: [], affaires: [], actions: [], affectations: [], absences: [], absences_motifs: [], notes: [], reglages: [] };
+let d = { ouvriers: [], affaires: [], affect: {}, qui: {}, abs: {}, notes: {}, fonctionPdf: false };
+let moi = null, rh = false, admin = false, canal = null;
+let sel = null;            // { type: 'action', id } ou { type: 'absence', motif, periode }
+let vue = 'semaine', impression = false, dernierClic = null, joursAffiches = [];
+let lundi = debutSemaine(new Date());
+
+const $ = i => document.getElementById(i);
+const id = () => Math.random().toString(36).slice(2, 10);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const ymd = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+const fr = j => j.split('-').reverse().join('/');
+const maintenant = () => new Date().toISOString();
+const sansAccent = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const nb1 = x => (Math.round(x * 10) / 10).toLocaleString('fr-FR');
+function debutSemaine(dt) { const r = new Date(dt); r.setHours(12, 0, 0, 0); r.setDate(r.getDate() - (r.getDay() + 6) % 7); return r; }
+const plusJours = (dt, n) => { const r = new Date(dt); r.setDate(r.getDate() + n); return r; };
+// Numéro de semaine ISO : celle qui contient le jeudi
+const numSem = dt => { const j = plusJours(debutSemaine(dt), 3); return 1 + Math.floor((j - new Date(j.getFullYear(), 0, 1)) / 864e5 / 7); };
+const nbSem = () => vue === 'mois' ? 4 : 1;
+const finPeriode = () => plusJours(lundi, 7 * nbSem() - 2); // samedi de la dernière semaine affichée
+function semaine(n) { lundi.setDate(lundi.getDate() + 7 * n * nbSem()); recharger(); }
+
+// ---- Connexion ----
+async function seConnecter() {
+  const msg = $('msgCnx');
+  msg.textContent = 'Connexion…';
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('mdp').value });
+  msg.textContent = error ? 'Adresse ou mot de passe incorrect.' : '';
+}
+async function seDeconnecter() { await sb.auth.signOut(); location.reload(); }
+async function changerMdp() {
+  const p = prompt('Nouveau mot de passe (8 caractères minimum) :');
+  if (!p) return;
+  if (p.length < 8) return alert('Mot de passe trop court.');
+  const { error } = await sb.auth.updateUser({ password: p });
+  alert(error ? 'Échec : ' + error.message : 'Mot de passe changé.');
+}
+// setTimeout : supabase-js déconseille d'appeler la base directement dans ce rappel (blocage possible)
+sb.auth.onAuthStateChange((ev, session) => setTimeout(() => {
+  if (session && !moi) demarrer(session);
+  if (!session) document.body.classList.add('horsLigne');
+}));
+async function demarrer(session) {
+  const { data, error } = await sb.from('utilisateurs').select('prenom, rh, admin').eq('email', session.user.email.toLowerCase());
+  if (error || !data.length) {
+    await sb.auth.signOut();
+    $('msgCnx').textContent = error ? 'Erreur base : ' + error.message : "Ce compte n'est pas autorisé à utiliser le planning.";
+    return;
+  }
+  moi = data[0].prenom || session.user.email;
+  admin = !!data[0].admin; rh = admin || !!data[0].rh;
+  $('moi').innerHTML = `Connecté : <b>${esc(moi)}</b>${admin ? ' (admin)' : rh ? ' (RH)' : ''} · <a href="#" onclick="changerMdp();return false">mot de passe</a> · <a href="#" onclick="seDeconnecter();return false">déconnexion</a>`;
+  $('btnImport').hidden = !admin;
+  $('motifAbs').innerHTML = [...MOTIFS_PUBLICS, ...(rh ? MOTIFS_CONFIDENTIELS : ['Absent'])].map(m => `<option>${m}</option>`).join('');
+  $('moisRecap').value = ymd(new Date()).slice(0, 7);
+  document.body.classList.remove('horsLigne');
+  // Temps réel : toute modification (de n'importe qui) déclenche un rechargement ; la présence dit qui est en ligne
+  let minuterie;
+  canal = sb.channel('planning', { config: { presence: { key: moi } } })
+    .on('postgres_changes', { event: '*', schema: 'public' }, () => { clearTimeout(minuterie); minuterie = setTimeout(recharger, 300); })
+    .on('presence', { event: 'sync' }, () => {
+      const noms = Object.keys(canal.presenceState()).filter(n => n !== moi);
+      $('presence').textContent = noms.length ? '● Aussi en ligne : ' + noms.join(', ') : '';
+    })
+    .subscribe(s => { if (s === 'SUBSCRIBED') { canal.track({ depuis: maintenant() }); recharger(); } });
+  await recharger();
+}
+// Retour sur l'onglet (téléphone en veille…) : on recharge au cas où des messages temps réel auraient été manqués
+document.addEventListener('visibilitychange', () => { if (!document.hidden && moi) recharger(); });
+
+// ---- Lecture ----
+let numChargement = 0;
+async function recharger() {
+  if (!moi) return;
+  const n = ++numChargement;
+  const plage = t => sb.from(t).select('*').gte('jour', ymd(lundi)).lte('jour', ymd(finPeriode()));
+  const res = await Promise.all([sb.from('ouvriers').select('*'), sb.from('affaires').select('*'), sb.from('actions').select('*'),
+    plage('affectations'), plage('absences'), plage('absences_motifs'), plage('notes'), sb.from('reglages').select('*')]);
+  if (n !== numChargement) return; // un chargement plus récent est parti (changement de semaine…)
+  const err = res.find(r => r.error);
+  if (err) { $('hint').textContent = '⚠ Impossible de lire le planning : ' + err.error.message; return; }
+  [rows.ouvriers, rows.affaires, rows.actions, rows.affectations, rows.absences, rows.absences_motifs, rows.notes, rows.reglages] = res.map(r => r.data);
+  construire();
+  if (vue === 'affaires') vueAffaires();
+}
+// Toutes les lignes d'une table datée (sauvegarde, suppressions, récap…), par paquets de 1000 (limite du serveur)
+async function toutes(t, filtre = q => q) {
+  const l = [];
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await filtre(sb.from(t).select('*')).order('jour').range(i, i + 999);
+    if (error) throw error;
+    l.push(...data);
+    if (data.length < 1000) return l;
+  }
+}
+// Construit d à partir des lignes, puis réaffiche
+const parDate = (a, b) => (a.cree_le < b.cree_le ? -1 : a.cree_le > b.cree_le ? 1 : a.id < b.id ? -1 : 1);
+function construire() {
+  d = {
+    ouvriers: [...rows.ouvriers].sort((a, b) => a.ordre - b.ordre || (a.id < b.id ? -1 : 1)),
+    affaires: [...rows.affaires].sort(parDate).map(a => ({ ...a, actions: rows.actions.filter(ac => ac.affaire_id === a.id).sort(parDate) })),
+    affect: {}, qui: {}, abs: {}, notes: {},
+    fonctionPdf: !!rows.reglages.find(r => r.cle === 'fonctionPdf')?.valeur,
+  };
+  for (const r of rows.affectations) {
+    const k = r.ouvrier_id + '|' + r.jour;
+    (d.affect[k] = d.affect[k] || []).push(r.action_id);
+    d.qui[k + '|' + r.action_id] = r;
+  }
+  for (const r of rows.absences) (d.abs[r.ouvrier_id + '|' + r.jour] = d.abs[r.ouvrier_id + '|' + r.jour] || []).push(r);
+  for (const l of Object.values(d.abs)) l.sort((a, b) => ORDRE_P[a.periode] - ORDRE_P[b.periode]);
+  for (const r of rows.notes) d.notes[r.ouvrier_id + '|' + r.jour] = r;
+  // Deux affaires en cours de même couleur (créées en même temps sur deux postes) : la plus récente en change à l'écran.
+  // L'ordre étant le même partout, tout le monde voit les mêmes couleurs.
+  const vues = new Set();
+  for (const a of d.affaires) if (!a.cloturee) { if (vues.has(a.couleur)) a.couleur = nouvelleCouleur(vues); vues.add(a.couleur); }
+  if (sel?.type === 'action' && !trouverAction(sel.id)) sel = null;
+  rendu();
+}
+// Couleur pas encore prise par une affaire en cours : la palette d'abord, puis des teintes calculées
+function nouvelleCouleur(prises = new Set(d.affaires.filter(a => !a.cloturee).map(a => a.couleur))) {
+  const libre = COULEURS.find(c => !prises.has(c));
+  if (libre) return libre;
+  for (let n = 0; ; n++) { const c = `hsl(${Math.round(n * 137.5) % 360} 75% 82%)`; if (!prises.has(c)) return c; }
+}
+function trouverAction(aid) {
+  for (const a of d.affaires) { const ac = a.actions.find(x => x.id === aid); if (ac) return { a, ac }; }
+}
+const ligne = (t, ident) => rows[t].find(r => r.id === ident);
+const nomO = oid => ligne('ouvriers', oid)?.nom || '?';
+const nomA = aid => { const t = trouverAction(aid); return t ? `${t.a.nom} – ${t.ac.nom}` : '?'; };
+const placee = (oid, jour, aid) => d.qui[oid + '|' + jour + '|' + aid];
+const absence = (oid, jour, p) => rows.absences.find(r => r.ouvrier_id === oid && r.jour === jour && r.periode === p);
+const motifDe = r => rows.absences_motifs.find(m => m.ouvrier_id === r.ouvrier_id && m.jour === r.jour && m.periode === r.periode);
+// Libellé affiché : le motif confidentiel pour les RH à l'écran, jamais sur le PDF
+const libelleAbs = r => (!impression && motifDe(r)?.motif) || r.libelle;
+// Vue 4 semaines : le numéro d'affaire (« 26104 - Cloisonnement… » → « 26104 »)
+const court = nom => nom.split(/\s+-\s*/)[0].slice(0, 12);
+const texteAbs = (libelle, p) => `« ${libelle} »${p !== 'J' ? ' (' + PERIODES[p].toLowerCase() + ')' : ''}`;
+
+// ---- Écriture ----
+// Une modification = liste de changements de lignes { t: table, avant: ligne|undefined, apres: ligne|undefined } + une phrase pour le journal.
+// On l'affiche tout de suite, puis on l'envoie ; « Annuler » rejoue la liste à l'envers (avant <-> après).
+const historique = [];
+let fileEnvoi = Promise.resolve();
+function appliquerLocal(c) {
+  const l = rows[c.t], ref = c.avant || c.apres;
+  const i = l.findIndex(r => CLES[c.t].every(k => r[k] === ref[k]));
+  if (c.apres) { if (i < 0) l.push(c.apres); else l[i] = c.apres; }
+  else if (i >= 0) l.splice(i, 1);
+}
+async function envoyer(c) {
+  let r;
+  if (c.apres) r = await sb.from(c.t).upsert(c.apres);
+  else { let q = sb.from(c.t).delete(); for (const k of CLES[c.t]) q = q.eq(k, c.avant[k]); r = await q; }
+  if (r.error) throw r.error;
+}
+function modifier(changements, quoi, annulable = true) {
+  if (!changements.length) return;
+  if (annulable) { historique.push({ ch: changements, quoi }); if (historique.length > 100) historique.shift(); }
+  changements.forEach(appliquerLocal);
+  construire();
+  // Envois l'un après l'autre, dans l'ordre (parents avant enfants), puis une ligne dans le journal
+  fileEnvoi = fileEnvoi.then(async () => {
+    for (const c of changements) await envoyer(c);
+    const j = await sb.from('journal').insert({ qui: moi, quoi });
+    if (j.error) console.warn('Journal :', j.error.message);
+  }).catch(e => { alert("La modification n'a pas pu être enregistrée :\n" + e.message); recharger(); });
+}
+function annuler() {
+  const h = historique.pop();
+  if (h) modifier(h.ch.slice().reverse().map(c => ({ t: c.t, avant: c.apres, apres: c.avant && majPar(c) })), 'Annulation : ' + h.quoi, false);
+}
+// Une ligne remise par « Annuler » est marquée comme modifiée par moi
+const majPar = c => 'maj_par' in c.avant ? { ...c.avant, maj_par: moi, maj_le: maintenant() } : c.avant;
+const maj = (t, ident, champs) => { const avant = ligne(t, ident); return { t, avant, apres: { ...avant, ...champs } }; };
+const affectation = (oid, jour, aid) => ({ ouvrier_id: oid, jour, action_id: aid, maj_par: moi, maj_le: maintenant() });
+// Avant de supprimer un ouvrier ou une action : leurs lignes datées (toutes semaines), pour pouvoir annuler
+async function suppressionsDatees(tables, filtre) {
+  try {
+    const l = [];
+    for (const t of tables) l.push(...(await toutes(t, filtre)).map(r => ({ t, avant: r })));
+    return l;
+  } catch (e) { alert('Lecture impossible : ' + e.message); return null; }
+}
+addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !/INPUT|TEXTAREA/.test(e.target.tagName)) { e.preventDefault(); annuler(); }
+});
+
+function changerReglage(cle, valeur) {
+  modifier([{ t: 'reglages', avant: rows.reglages.find(r => r.cle === cle), apres: { cle, valeur } }], `Réglage « ${cle} » : ${valeur ? 'oui' : 'non'}`);
+}
+function ajoutOuvrier() {
+  const el = $('nouvOuv'), nom = el.value.trim();
+  if (!nom) return;
+  const fonc = $('nouvFonc');
+  const ordre = Math.max(0, ...rows.ouvriers.map(o => o.ordre)) + 1;
+  modifier([{ t: 'ouvriers', apres: { id: id(), nom, fonction: fonc.value.trim(), ordre } }], `Ouvrier ajouté : ${nom}`);
+  el.value = fonc.value = '';
+}
+// Monte (sens -1) ou descend (sens +1) un ouvrier : échange les numéros d'ordre des deux lignes
+function deplacerOuvrier(i, sens) {
+  const a = d.ouvriers[i], b = d.ouvriers[i + sens];
+  if (!b) return;
+  modifier([maj('ouvriers', a.id, { ordre: b.ordre }), maj('ouvriers', b.id, { ordre: a.ordre })], `Ordre des ouvriers : ${a.nom} ${sens < 0 ? 'monté' : 'descendu'}`);
+}
+function changerFonction(oid) {
+  const o = ligne('ouvriers', oid);
+  const f = prompt(`Fonction de ${o.nom} (soudeur, poseur, magasinier…) :`, o.fonction || '');
+  if (f !== null) modifier([maj('ouvriers', oid, { fonction: f.trim() })], `Fonction de ${o.nom} : ${f.trim() || '(aucune)'}`);
+}
+async function suppOuvrier(oid) {
+  if (!confirm('Supprimer cet ouvrier et tout son planning (affaires, absences, notes) ?')) return;
+  const ch = await suppressionsDatees(['affectations', 'absences_motifs', 'absences', 'notes'], q => q.eq('ouvrier_id', oid));
+  if (ch) modifier([...ch, { t: 'ouvriers', avant: ligne('ouvriers', oid) }], `Ouvrier supprimé : ${nomO(oid)}`);
+}
+function ajoutAffaire() {
+  const el = $('nouvAff'), nom = el.value.trim();
+  if (!nom) return;
+  modifier([{ t: 'affaires', apres: { id: id(), nom, couleur: nouvelleCouleur(), cloturee: false, cree_le: maintenant() } }], `Affaire créée : ${nom}`);
+  el.value = '';
+}
+async function suppAffaire(afid) {
+  if (!confirm('Supprimer cette affaire, ses actions et leurs jours planifiés ?')) return;
+  const acts = rows.actions.filter(ac => ac.affaire_id === afid);
+  const ch = acts.length ? await suppressionsDatees(['affectations'], q => q.in('action_id', acts.map(ac => ac.id))) : [];
+  const af = ligne('affaires', afid);
+  if (ch) modifier([...ch, ...acts.map(ac => ({ t: 'actions', avant: ac })), { t: 'affaires', avant: af }], `Affaire supprimée : ${af.nom}`);
+}
+// Clôturer : l'affaire quitte la liste mais reste sur le planning, en gris
+function cloturer(afid) {
+  const nom = ligne('affaires', afid).nom;
+  if (!confirm(`Clôturer l'affaire « ${nom} » ? Elle restera visible en gris sur le planning.`)) return;
+  modifier([maj('affaires', afid, { cloturee: true })], `Affaire clôturée : ${nom}`);
+}
+function rouvrir(afid) { modifier([maj('affaires', afid, { cloturee: false, couleur: nouvelleCouleur() })], `Affaire rouverte : ${ligne('affaires', afid).nom}`); }
+function ajoutAction(afid) {
+  const nom = prompt("Nom de l'action :");
+  if (!nom || !nom.trim()) return;
+  const ac = { id: id(), affaire_id: afid, nom: nom.trim(), cree_le: maintenant() };
+  sel = { type: 'action', id: ac.id };
+  modifier([{ t: 'actions', apres: ac }], `Action ajoutée : ${ligne('affaires', afid).nom} – ${ac.nom}`);
+}
+async function suppAction(aid) {
+  if (!confirm('Supprimer cette action et ses jours planifiés ?')) return;
+  const ch = await suppressionsDatees(['affectations'], q => q.eq('action_id', aid));
+  if (ch) modifier([...ch, { t: 'actions', avant: ligne('actions', aid) }], `Action supprimée : ${nomA(aid)}`);
+}
+// Renomme une affaire ou une action (t = 'affaires' ou 'actions')
+function renommer(t, ident) {
+  const avant = ligne(t, ident).nom, nom = prompt('Nouveau nom :', avant);
+  if (nom && nom.trim()) modifier([maj(t, ident, { nom: nom.trim() })], `Renommé : « ${avant} » → « ${nom.trim()} »`);
+}
+
+// ---- Sélection et clics dans la grille ----
+function choisirAction(aid) { sel = { type: 'action', id: aid }; rendu(); }
+function choisirAbsence() { sel = { type: 'absence', motif: $('motifAbs').value, periode: $('periodeAbs').value }; rendu(); }
+// Changements pour poser une absence (motif confidentiel : « Absent » + motif dans la table réservée aux RH)
+function chAbsence(oid, jour, motif, p) {
+  const conf = MOTIFS_CONFIDENTIELS.includes(motif);
+  const avant = absence(oid, jour, p), mAvant = avant && motifDe(avant);
+  const ch = [{ t: 'absences', avant, apres: { ouvrier_id: oid, jour, periode: p, libelle: conf ? 'Absent' : motif, maj_par: moi, maj_le: maintenant() } }];
+  if (conf) ch.push({ t: 'absences_motifs', avant: mAvant, apres: { ouvrier_id: oid, jour, periode: p, motif } });
+  else if (mAvant) ch.push({ t: 'absences_motifs', avant: mAvant });
+  return ch;
+}
+const chRetraitAbsence = r => { const m = motifDe(r); return [...(m ? [{ t: 'absences_motifs', avant: m }] : []), { t: 'absences', avant: r }]; };
+const libelleSel = () => sel.type === 'action' ? nomA(sel.id) : texteAbs(MOTIFS_CONFIDENTIELS.includes(sel.motif) ? 'Absent' : sel.motif, sel.periode);
+// Ce qu'il faut pour que la sélection soit sur cette case ([] si elle y est déjà)
+function chPoser(oid, jour) {
+  if (sel.type === 'action') return placee(oid, jour, sel.id) ? [] : [{ t: 'affectations', apres: affectation(oid, jour, sel.id) }];
+  const r = absence(oid, jour, sel.periode);
+  return r && (motifDe(r)?.motif || r.libelle) === sel.motif ? [] : chAbsence(oid, jour, sel.motif, sel.periode);
+}
+// Clic : pose la sélection, ou la retire si elle y est déjà. Maj+clic : remplit le rectangle depuis la case cliquée avant.
+function clicCase(ev, oid, jour) {
+  if (!sel) { alert("Sélectionnez d'abord une action ou une absence à gauche."); return; }
+  if (ev.shiftKey && dernierClic) return remplirRectangle(dernierClic, { oid, jour });
+  dernierClic = { oid, jour };
+  const ch = chPoser(oid, jour);
+  if (ch.length) return modifier(ch, `${libelleSel()} placé sur ${nomO(oid)} le ${fr(jour)}`);
+  // déjà présente : on la retire
+  if (sel.type === 'action') modifier([{ t: 'affectations', avant: placee(oid, jour, sel.id) }], `${nomA(sel.id)} retiré de ${nomO(oid)} le ${fr(jour)}`);
+  else retirerAbsence(oid, jour, sel.periode);
+}
+function remplirRectangle(a, b) {
+  const io = [a.oid, b.oid].map(o => d.ouvriers.findIndex(x => x.id === o)).sort((x, y) => x - y);
+  const ij = [a.jour, b.jour].map(j => joursAffiches.indexOf(j)).sort((x, y) => x - y);
+  if (io[0] < 0 || ij[0] < 0) return;
+  // Les samedis du milieu sont sautés ; un samedi cliqué à un bout est rempli
+  const jours = joursAffiches.slice(ij[0], ij[1] + 1).filter(j => new Date(j + 'T12:00').getDay() !== 6 || j === a.jour || j === b.jour);
+  const ch = [];
+  for (const o of d.ouvriers.slice(io[0], io[1] + 1)) for (const j of jours) ch.push(...chPoser(o.id, j));
+  dernierClic = b;
+  modifier(ch, `${libelleSel()} placé du ${fr(jours[0])} au ${fr(jours[jours.length - 1])} sur ${io[1] - io[0] + 1} ouvrier(s)`);
+}
+// Glisser-déposer d'une action d'une case à une autre : déplace, ou copie si Ctrl est enfoncé
+function deposer(ev, oid, jour) {
+  const [srcO, srcJ, aid] = ev.dataTransfer.getData('text/plain').split('|');
+  if (!aid || (srcO === oid && srcJ === jour)) return rendu();
+  const ch = [];
+  if (!ev.ctrlKey && placee(srcO, srcJ, aid)) ch.push({ t: 'affectations', avant: placee(srcO, srcJ, aid) });
+  if (!placee(oid, jour, aid)) ch.push({ t: 'affectations', apres: affectation(oid, jour, aid) });
+  ch.length ? modifier(ch, `${nomA(aid)} ${ev.ctrlKey ? 'copié' : 'déplacé'} : ${nomO(srcO)} le ${fr(srcJ)} → ${nomO(oid)} le ${fr(jour)}`) : rendu();
+}
+// Clic sur une affaire ou une absence déjà placée : la retire, quelle que soit la sélection
+function retirer(oid, jour, aid) { const r = placee(oid, jour, aid); if (r) modifier([{ t: 'affectations', avant: r }], `${nomA(aid)} retiré de ${nomO(oid)} le ${fr(jour)}`); }
+function retirerAbsence(oid, jour, p) {
+  const r = absence(oid, jour, p);
+  if (r) modifier(chRetraitAbsence(r), `Absence ${texteAbs(r.libelle, p)} retirée : ${nomO(oid)} le ${fr(jour)}`);
+}
+// Clic droit (ou appui long sur tablette) : note libre sur la case
+function editerNote(ev, oid, jour) {
+  ev.preventDefault();
+  const avant = d.notes[oid + '|' + jour];
+  const t = prompt(`Note pour ${nomO(oid)} le ${fr(jour)} (adresse, heure, véhicule…).\nLaisser vide pour supprimer la note :`, avant?.texte || '');
+  if (t === null || (!t.trim() && !avant) || t.trim() === avant?.texte) return;
+  const texte = t.trim();
+  modifier([{ t: 'notes', avant, apres: texte ? { ouvrier_id: oid, jour, texte, maj_par: moi, maj_le: maintenant() } : undefined }],
+    texte ? `Note ${nomO(oid)} le ${fr(jour)} : ${texte}` : `Note supprimée : ${nomO(oid)} le ${fr(jour)}`);
+}
+
+// ---- Absences : période, récapitulatif ----
+async function poserPeriode() {
+  choisirAbsence();
+  const oid = $('perOuv').value, du = $('perDu').value, au = $('perAu').value;
+  if (!oid || !du || !au || au < du) return alert('Choisissez un ouvrier et des dates (du … au …).');
+  if ((new Date(au) - new Date(du)) / 864e5 > 366) return alert('Période trop longue (1 an maximum).');
+  // Absences déjà posées sur la période (même hors semaine affichée), pour les remplacer proprement et pouvoir annuler
+  try {
+    const f = q => q.eq('ouvrier_id', oid).gte('jour', du).lte('jour', au);
+    for (const r of await toutes('absences', f)) appliquerLocal({ t: 'absences', apres: r });
+    if (rh) for (const r of await toutes('absences_motifs', f)) appliquerLocal({ t: 'absences_motifs', apres: r });
+  } catch (e) { return alert('Lecture impossible : ' + e.message); }
+  const ch = []; let n = 0;
+  for (let j = new Date(du + 'T12:00'); ymd(j) <= au; j.setDate(j.getDate() + 1)) {
+    if (j.getDay() === 0 || j.getDay() === 6) continue; // lundi au vendredi
+    n++; ch.push(...chPoser(oid, ymd(j)));
+  }
+  if (!ch.length) return alert('Rien à poser : cette absence est déjà sur toute la période.');
+  modifier(ch, `Absence ${libelleSel()} : ${nomO(oid)} du ${fr(du)} au ${fr(au)} (${n} jour(s) ouvré(s))`);
+}
+// Fichier CSV (s'ouvre dans Excel) : tableau salariés × motifs en jours, puis le détail
+async function recapAbsences() {
+  const m = $('moisRecap').value;
+  if (!m) return alert('Choisissez un mois.');
+  const [a, mo] = m.split('-').map(Number), deb = `${m}-01`, fin = ymd(new Date(a, mo, 0, 12));
+  let abs, mot = [];
+  try {
+    const f = q => q.gte('jour', deb).lte('jour', fin);
+    abs = await toutes('absences', f);
+    if (rh) mot = await toutes('absences_motifs', f);
+  } catch (e) { return alert('Lecture impossible : ' + e.message); }
+  const motif = r => mot.find(x => x.ouvrier_id === r.ouvrier_id && x.jour === r.jour && x.periode === r.periode)?.motif || r.libelle;
+  const duree = r => r.periode === 'J' ? 1 : 0.5;
+  const libelles = [...new Set(abs.map(motif))].sort();
+  const tab = {};
+  for (const r of abs) { const t = tab[r.ouvrier_id] = tab[r.ouvrier_id] || {}; t[motif(r)] = (t[motif(r)] || 0) + duree(r); }
+  const nomMois = new Date(a, mo - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+  const lignes = [[`Absences – ${nomMois}`], [], ['Salarié', ...libelles, 'Total (jours)']];
+  for (const o of d.ouvriers) {
+    const t = tab[o.id] || {}, total = Object.values(t).reduce((x, y) => x + y, 0);
+    lignes.push([o.nom, ...libelles.map(l => t[l] ? nb1(t[l]) : ''), total ? nb1(total) : '']);
+  }
+  lignes.push([], ['Détail'], ['Salarié', 'Date', 'Période', 'Motif']);
+  const rang = oid => d.ouvriers.findIndex(o => o.id === oid);
+  for (const r of abs.sort((x, y) => rang(x.ouvrier_id) - rang(y.ouvrier_id) || (x.jour < y.jour ? -1 : 1)))
+    lignes.push([nomO(r.ouvrier_id), fr(r.jour), PERIODES[r.periode], motif(r)]);
+  const csv = '﻿' + lignes.map(l => l.map(c => /[;"\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c).join(';')).join('\r\n');
+  telecharger(csv, `absences-${m}.csv`, 'text/csv');
+}
+function telecharger(contenu, nom, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([contenu], { type }));
+  a.download = nom; a.click();
+}
+
+// ---- Copier la semaine précédente (affaires en cours seulement, pas les absences ni les notes) ----
+async function copierSemainePrec() {
+  const deb = plusJours(lundi, -7);
+  let l;
+  try { l = await toutes('affectations', q => q.gte('jour', ymd(deb)).lte('jour', ymd(plusJours(deb, 5)))); }
+  catch (e) { return alert('Lecture impossible : ' + e.message); }
+  const ch = [];
+  for (const r of l) {
+    const t = trouverAction(r.action_id), jour = ymd(plusJours(new Date(r.jour + 'T12:00'), 7));
+    if (!t || t.a.cloturee || !ligne('ouvriers', r.ouvrier_id) || placee(r.ouvrier_id, jour, r.action_id)) continue;
+    ch.push({ t: 'affectations', apres: affectation(r.ouvrier_id, jour, r.action_id) });
+  }
+  if (!ch.length) return alert('Rien à copier : la semaine précédente est vide, ou déjà recopiée.');
+  if (!confirm(`Recopier ${ch.length} jour(s) planifié(s) de la semaine ${numSem(deb)} sur la semaine ${numSem(lundi)} ?\n(Les absences ne sont pas recopiées. « Annuler » défait tout d'un coup.)`)) return;
+  modifier(ch, `Semaine ${numSem(deb)} recopiée sur la semaine ${numSem(lundi)} (${ch.length} jours)`);
+}
+
+// ---- Vue par affaire : jours-homme planifiés (une journée partagée entre 2 actions compte ½ chacune ; une demi-journée d'absence retire ½) ----
+async function vueAffaires() {
+  let aff, abs;
+  try { [aff, abs] = await Promise.all([toutes('affectations'), toutes('absences')]); }
+  catch (e) { $('grille').innerHTML = `<tr><td>⚠ ${esc(e.message)}</td></tr>`; return; }
+  if (vue !== 'affaires') return;
+  const parCase = {}, dispo = {}, auj = ymd(new Date());
+  for (const r of aff) (parCase[r.ouvrier_id + '|' + r.jour] = parCase[r.ouvrier_id + '|' + r.jour] || []).push(r);
+  for (const r of abs) { const k = r.ouvrier_id + '|' + r.jour; dispo[k] = (dispo[k] ?? 1) - (r.periode === 'J' ? 1 : 0.5); }
+  const st = {}; // par action
+  for (const [k, l] of Object.entries(parCase)) {
+    const part = Math.max(0, dispo[k] ?? 1) / l.length;
+    for (const r of l) {
+      const s = st[r.action_id] = st[r.action_id] || { jh: 0, futur: 0, ouv: new Set(), min: r.jour, max: r.jour };
+      s.jh += part; if (r.jour >= auj) s.futur += part;
+      s.ouv.add(r.ouvrier_id); if (r.jour < s.min) s.min = r.jour; if (r.jour > s.max) s.max = r.jour;
+    }
+  }
+  const total = l => { const t = { jh: 0, futur: 0, ouv: new Set(), min: '9', max: '0' };
+    for (const s of l) { t.jh += s.jh; t.futur += s.futur; s.ouv.forEach(o => t.ouv.add(o)); if (s.min < t.min) t.min = s.min; if (s.max > t.max) t.max = s.max; }
+    return t; };
+  const cellules = (s, nom) => `<td>${nom}</td><td class="num">${nb1(s.jh)}</td><td class="num">${s.futur ? nb1(s.futur) : ''}</td>
+    <td>${[...s.ouv].map(nomO).sort().map(esc).join(', ')}</td><td class="num">${fr(s.min)}</td><td class="num">${fr(s.max)}</td>`;
+  const affaires = [...d.affaires.filter(a => !a.cloturee), ...d.affaires.filter(a => a.cloturee)];
+  $('grille').className = 'vueAff';
+  $('grille').innerHTML = `<tr><th>Affaire / action</th><th>Jours-homme</th><th>dont à venir</th><th>Ouvriers</th><th>Du</th><th>Au</th></tr>` +
+    affaires.map(a => {
+      const l = a.actions.filter(ac => st[ac.id]);
+      if (!l.length) return '';
+      return `<tr style="background:${a.cloturee ? GRIS_CLOTURE : a.couleur}">${cellules(total(l.map(ac => st[ac.id])), `<b>${esc(a.nom)}</b>${a.cloturee ? ' (clôturée)' : ''}`)}</tr>` +
+        l.map(ac => `<tr class="ssAct">${cellules(st[ac.id], esc(ac.nom))}</tr>`).join('');
+    }).join('');
+}
+
+// ---- Journal ----
+let journal = [];
+async function ouvrirJournal() {
+  const { data, error } = await sb.from('journal').select('*').order('id', { ascending: false }).limit(500);
+  if (error) return alert('Journal illisible : ' + error.message);
+  journal = data; afficherJournal(); $('dlgJournal').showModal();
+}
+function afficherJournal() {
+  const q = sansAccent($('filtreJ').value.trim());
+  $('listeJ').innerHTML = journal.map(j => ({ j, t: `${new Date(j.quand).toLocaleString('fr-FR')} ${j.qui} ${j.quoi}` }))
+    .filter(x => !q || sansAccent(x.t).includes(q))
+    .map(({ j }) => `<div><small>${new Date(j.quand).toLocaleString('fr-FR')}</small> · <b>${esc(j.qui)}</b> · ${esc(j.quoi)}</div>`).join('') || 'Rien.';
+}
+
+// ---- Sauvegarde ----
+async function exporter() {
+  let aff, abs, mot = [], notes;
+  try { [aff, abs, mot, notes] = await Promise.all([toutes('affectations'), toutes('absences'), rh ? toutes('absences_motifs') : [], toutes('notes')]); }
+  catch (e) { return alert('Lecture impossible : ' + e.message); }
+  const f = { ouvriers: d.ouvriers.map(({ id, nom, fonction }) => ({ id, nom, fonction })),
+    affaires: d.affaires.map(a => ({ id: a.id, nom: a.nom, couleur: a.couleur, cloturee: a.cloturee, actions: a.actions.map(({ id, nom }) => ({ id, nom })) })),
+    affect: {}, absences: abs, motifs: mot, notes, fonctionPdf: d.fonctionPdf };
+  for (const r of aff) (f.affect[r.ouvrier_id + '|' + r.jour] = f.affect[r.ouvrier_id + '|' + r.jour] || []).push(r.action_id);
+  telecharger(JSON.stringify(f, null, 1), `planning-ouvriers-${ymd(new Date())}.json`, 'application/json');
+}
+// Remplace TOUT le planning en ligne par un fichier (sauvegarde, ou fichier de l'ancienne version). Admin seulement.
+async function importer(fichier) {
+  if (!fichier || !admin) return;
+  let n;
+  try { n = JSON.parse(await fichier.text()); if (!n.ouvriers || !n.affaires || !n.affect) throw 0; } catch (e) { return alert('Fichier invalide.'); }
+  if (!confirm(`Remplacer TOUT le planning en ligne, pour tout le monde, par ce fichier ?\n(${n.ouvriers.length} ouvriers, ${n.affaires.length} affaires)\nPensez à « Enregistrer une copie » avant.`)) return;
+  const t0 = Date.parse('2020-01-01T00:00:00Z'), date = i => new Date(t0 + i * 1000).toISOString(); // garde l'ordre du fichier
+  // Ancienne version : les absences étaient les actions d'une affaire « Absences »
+  const actAbs = new Map((n.affaires.find(a => a.id === 'absences')?.actions || []).map(ac => [ac.id, ac.nom]));
+  const affaires = n.affaires.filter(a => a.id !== 'absences');
+  const ouv = n.ouvriers.map((o, i) => ({ id: o.id, nom: o.nom, fonction: o.fonction || '', ordre: i }));
+  const affs = affaires.map((a, i) => ({ id: a.id, nom: a.nom, couleur: a.couleur, cloturee: !!a.cloturee, cree_le: date(i) }));
+  const acts = affaires.flatMap(a => a.actions.map((ac, i) => ({ id: ac.id, affaire_id: a.id, nom: ac.nom, cree_le: date(i) })));
+  const idsO = new Set(ouv.map(o => o.id)), idsA = new Set(acts.map(a => a.id));
+  const affect = [], absences = [...(n.absences || [])], motifs = [...(n.motifs || [])];
+  for (const [k, l] of Object.entries(n.affect)) {
+    const [o, j] = k.split('|');
+    for (const aid of l) {
+      if (!actAbs.has(aid)) { affect.push({ ouvrier_id: o, jour: j, action_id: aid, maj_par: moi }); continue; }
+      const nom = actAbs.get(aid), pub = MOTIFS_PUBLICS.includes(nom);
+      absences.push({ ouvrier_id: o, jour: j, periode: 'J', libelle: pub ? nom : 'Absent', maj_par: moi });
+      if (!pub && nom !== 'Absent') motifs.push({ ouvrier_id: o, jour: j, periode: 'J', motif: nom });
+    }
+  }
+  const cle = r => r.ouvrier_id + '|' + r.jour + '|' + r.periode;
+  const absOk = absences.filter(r => idsO.has(r.ouvrier_id)), clesAbs = new Set(absOk.map(cle));
+  const lots = [['ouvriers', ouv], ['affaires', affs], ['actions', acts],
+    ['affectations', affect.filter(r => idsO.has(r.ouvrier_id) && idsA.has(r.action_id))], // ignore les restes d'actions supprimées
+    ['absences', absOk], ['absences_motifs', motifs.filter(r => clesAbs.has(cle(r)))],
+    ['notes', (n.notes || []).filter(r => idsO.has(r.ouvrier_id))], ['reglages', [{ cle: 'fonctionPdf', valeur: !!n.fonctionPdf }]]];
+  try {
+    // Supprimer ouvriers et affaires efface aussi actions, affectations, absences et notes (cascade)
+    for (const t of ['ouvriers', 'affaires']) { const r = await sb.from(t).delete().neq('id', ''); if (r.error) throw r.error; }
+    for (const [t, l] of lots)
+      for (let i = 0; i < l.length; i += 500) { const r = await sb.from(t).upsert(l.slice(i, i + 500)); if (r.error) throw r.error; }
+    historique.length = 0;
+    await sb.from('journal').insert({ qui: moi, quoi: `Import complet du fichier ${fichier.name}` });
+    alert(`Import terminé : ${ouv.length} ouvriers, ${affs.length} affaires, ${acts.length} actions, ${lots[3][1].length} jours planifiés, ${absOk.length} absences.`);
+  } catch (e) { alert('Import interrompu : ' + e.message + '\nRelancez-le avec le même fichier.'); }
+  recharger();
+}
+
+// ---- PDF ----
+// Le titre du document devient le nom proposé pour le PDF ("Microsoft Print to PDF" / "Enregistrer au format PDF")
+function exportPdf() { const t = document.title; document.title = `Planning semaine du ${ymd(lundi)}`; print(); document.title = t; }
+// Réduit la grille pour qu'elle tienne sur une page A3 paysage (zone utile 400 x 277 mm ≈ 1512 x 1047 px)
+addEventListener('beforeprint', () => {
+  impression = true; rendu(); // motifs confidentiels remplacés par « Absent »
+  const m = document.querySelector('main');
+  document.body.classList.add('impr');
+  document.body.classList.toggle('samVide', !document.querySelector('td.sam .tag'));
+  document.body.classList.toggle('sansFonction', !d.fonctionPdf);
+  // Quand on réduit (zoom < 1), on élargit d'autant la grille pour qu'elle remplisse toute la largeur de la page.
+  let z = 1;
+  for (let k = 0; k < 8; k++) {
+    m.style.width = 1512 / z + 'px';
+    const z2 = Math.min(1, 980 / m.scrollHeight);
+    if (Math.abs(z2 - z) < 0.002) break;
+    z = z2;
+  }
+  m.style.width = 1512 / z + 'px';
+  z = Math.min(z, 980 / m.scrollHeight);
+  m.style.width = 1512 / z + 'px';
+  m.style.zoom = z;
+});
+addEventListener('afterprint', () => {
+  const m = document.querySelector('main');
+  document.body.classList.remove('impr', 'samVide', 'sansFonction');
+  m.style.width = m.style.zoom = '';
+  impression = false; rendu();
+});
+
+// ---- Affichage ----
+function rendu() {
+  $('listeOuv').innerHTML = d.ouvriers.map((o, i) =>
+    `<div class="row"><span style="flex:1">${esc(o.nom)}${o.fonction ? ` <small style="color:#666">– ${esc(o.fonction)}</small>` : ''}</span>
+      <button class="x" title="Monter" ${i ? '' : 'disabled'} onclick="deplacerOuvrier(${i},-1)">▲</button><button class="x" title="Descendre" ${i < d.ouvriers.length - 1 ? '' : 'disabled'} onclick="deplacerOuvrier(${i},1)">▼</button>
+      <button class="x" title="Fonction" onclick="changerFonction('${o.id}')">✎</button><button class="x" onclick="suppOuvrier('${o.id}')">✕</button></div>`).join('');
+  $('fonctions').innerHTML = [...new Set(['Soudeur', 'Poseur', 'Magasinier', ...d.ouvriers.map(o => o.fonction).filter(Boolean)])]
+    .map(f => `<option value="${esc(f)}">`).join('');
+  $('fonctionPdf').checked = d.fonctionPdf;
+  const perOuv = $('perOuv').value;
+  $('perOuv').innerHTML = '<option value="">— Ouvrier —</option>' + d.ouvriers.map(o => `<option value="${o.id}">${esc(o.nom)}</option>`).join('');
+  $('perOuv').value = perOuv;
+  $('boxAbs').classList.toggle('actif', sel?.type === 'absence');
+
+  // Recherche sans tenir compte des majuscules ni des accents
+  const q = sansAccent($('cherche').value.trim());
+  const trouve = a => !q || [a.nom, ...a.actions.map(ac => ac.nom)].some(n => sansAccent(n).includes(q));
+  const closes = d.affaires.filter(a => a.cloturee && trouve(a));
+  $('listeAff').innerHTML = d.affaires.filter(a => !a.cloturee && trouve(a)).map(a => `
+    <div class="aff" style="border-color:${a.couleur}">
+      <b>${esc(a.nom)} <span><button onclick="ajoutAction('${a.id}')">+ action</button><button class="x" title="Renommer" onclick="renommer('affaires','${a.id}')">✎</button><button title="Clôturer l'affaire" onclick="cloturer('${a.id}')">Clôturer</button><button class="x" title="Supprimer" onclick="suppAffaire('${a.id}')">✕</button></span></b>
+      ${a.actions.map(ac => { const s = sel?.type === 'action' && sel.id === ac.id;
+        return `<div class="act ${s ? 'sel' : ''}" style="background:${s ? '' : a.couleur}" onclick="choisirAction('${ac.id}')">
+        ${esc(ac.nom)}<span><button class="x" title="Renommer" onclick="event.stopPropagation();renommer('actions','${ac.id}')">✎</button><button class="x" onclick="event.stopPropagation();suppAction('${ac.id}')">✕</button></span></div>`; }).join('')}
+    </div>`).join('') + (closes.length ? `
+    <details><summary>Affaires clôturées (${closes.length})</summary>
+      ${closes.map(a => `<div class="row"><span style="flex:1">${esc(a.nom)}</span><button onclick="rouvrir('${a.id}')">Rouvrir</button></div>`).join('')}
+    </details>` : '');
+
+  $('btnAnnuler').disabled = !historique.length;
+  $('btnCopier').hidden = vue === 'affaires';
+  $('hint').textContent = vue === 'affaires' ? 'Jours-homme planifiés par affaire, toutes dates confondues (une journée partagée entre deux actions compte ½ pour chacune).'
+    : (sel ? `Sélection : ${libelleSel()}. Clic = placer / retirer · Maj+clic = remplir jusqu'à la case cliquée avant · ` : 'Sélectionnez une action ou une absence à gauche, puis cliquez sur les jours · ')
+      + 'clic droit = note · orange = personne de libre · ⚠ = planifié pendant une absence';
+
+  if (vue === 'affaires') { $('titreSem').textContent = 'Charge par affaire'; return; }
+  rendreGrille();
+}
+function rendreGrille() {
+  const nb = nbSem(), compact = nb > 1;
+  const jours = [];
+  for (let s = 0; s < nb; s++) for (let i = 0; i < 6; i++) jours.push({ n: JOURS[i], j: plusJours(lundi, 7 * s + i), i, deb: s > 0 && i === 0 });
+  joursAffiches = jours.map(x => ymd(x.j));
+  const fin = finPeriode();
+  $('titreSem').textContent = (nb > 1 ? `Semaines ${numSem(lundi)} à ${numSem(plusJours(lundi, 7 * (nb - 1)))}` : `Semaine ${numSem(lundi)}`) +
+    ` – du ${lundi.toLocaleDateString('fr-FR')} au ${fin.toLocaleDateString('fr-FR')}`;
+
+  $('grille').className = compact ? 'compact' : '';
+  $('grille').innerHTML =
+    `<tr><th>Ouvrier</th>${jours.map(x => `<th class="${x.i > 4 ? 'sam' : ''} ${x.deb ? 'debSem' : ''}">${x.n} ${x.j.getDate()}/${x.j.getMonth() + 1}</th>`).join('')}</tr>` +
+    d.ouvriers.map(o => `<tr><td><b>${esc(o.nom)}</b>${o.fonction ? `<span class="fonction">${esc(o.fonction)}</span>` : ''}</td>${jours.map(x => {
+      const jour = ymd(x.j), k = o.id + '|' + jour;
+      const abs = d.abs[k] || [], journee = abs.some(r => r.periode === 'J');
+      const par = r => r.maj_par ? `Placé par ${r.maj_par} le ${new Date(r.maj_le).toLocaleString('fr-FR')}\n` : '';
+      const tAbs = abs.map(r => { const lib = libelleAbs(r), p = r.periode;
+        return `<div class="tag abs" title="${esc(par(r))}Cliquer pour retirer" style="background:${COUL_ABS[r.libelle] || COUL_ABS.Absent}"
+          onclick="event.stopPropagation();retirerAbsence('${o.id}','${jour}','${p}')">${esc(lib)}${p === 'J' ? '' : compact ? (p === 'M' ? ' (mat.)' : ' (a-m)') : `<small>${PERIODES[p]}</small>`}</div>`; }).join('');
+      const tags = (d.affect[k] || []).map(trouverAction).filter(Boolean).map(t => {
+        const r = placee(o.id, jour, t.ac.id);
+        return `<div class="tag ${journee ? 'conflit' : ''}" draggable="true" title="${esc(t.a.nom + ' – ' + t.ac.nom + '\n' + (journee ? '⚠ Planifié pendant une absence\n' : '') + par(r))}Cliquer pour retirer · glisser pour déplacer (Ctrl = copier)" style="background:${t.a.cloturee ? GRIS_CLOTURE : t.a.couleur}"
+          ondragstart="event.dataTransfer.setData('text/plain','${o.id}|${jour}|${t.ac.id}')"
+          onclick="event.stopPropagation();retirer('${o.id}','${jour}','${t.ac.id}')">${esc(compact ? court(t.a.nom) : t.a.nom)}<small>${esc(t.ac.nom)}</small></div>`; }).join('');
+      const note = d.notes[k] ? `<div class="note" title="${esc(d.notes[k].texte)}">📝${compact ? '' : ' ' + esc(d.notes[k].texte)}</div>` : '';
+      const trou = x.i < 5 && !tags && !abs.length;
+      return `<td class="cell ${x.i > 4 ? 'we sam' : ''} ${x.deb ? 'debSem' : ''} ${trou ? 'trou' : ''}" onclick="clicCase(event,'${o.id}','${jour}')"
+        oncontextmenu="editerNote(event,'${o.id}','${jour}')"
+        ondragover="event.preventDefault();this.classList.add('survol')" ondragleave="this.classList.remove('survol')"
+        ondrop="event.preventDefault();deposer(event,'${o.id}','${jour}')">${tAbs}${tags}${note}</td>`;
+    }).join('')}</tr>`).join('');
+}
+</script>
+</body>
+</html>
