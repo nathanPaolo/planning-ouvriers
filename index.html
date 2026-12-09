@@ -48,6 +48,11 @@
   table.vueAff th:first-child, table.vueAff td:first-child { width: auto; }
   table.vueAff td.num { text-align: right; white-space: nowrap; }
   table.vueAff tr.ssAct td:first-child { padding-left: 24px; }
+  /* Bande libre en bas de chaque case : on y clique pour AJOUTER sans risquer de retirer une affaire déjà placée */
+  td.cell::after { content: '+'; display: block; min-height: 24px; line-height: 24px; text-align: center; color: transparent; border-radius: 3px; }
+  td.cell:hover::after { color: #3a8ee6; background: #e3f0ff; font-weight: 600; }
+  table.compact td.cell::after { min-height: 16px; line-height: 16px; }
+  body.impr td.cell::after { display: none; }
   td.cell.survol { background: #d6ecff; outline: 2px dashed #3a8ee6; }
   .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
   #hint { color: #555; font-size: 13px; }
