@@ -19,6 +19,8 @@
   .tag { font-size: 12px; padding: 2px 4px; margin-bottom: 2px; border-radius: 3px; }
   .tag small { display: block; font-size: 15px; font-weight: 600; }
   .abs { background: #ff9a9a; font-weight: 600; }
+  td.ferie { background: #ececec; }
+  .ferie-lib { font-size: 12px; color: #666; font-style: italic; display: block; font-weight: normal; }
   .note { font-size: 12px; font-style: italic; background: #fffbe0; border-radius: 3px; padding: 1px 3px; }
   #erreur { color: #a00; }
 </style>
@@ -44,6 +46,23 @@ const ymd = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '
 const plusJours = (dt, n) => { const r = new Date(dt); r.setDate(r.getDate() + n); return r; };
 function debutSemaine(dt) { const r = new Date(dt); r.setHours(12, 0, 0, 0); r.setDate(r.getDate() - (r.getDay() + 6) % 7); return r; }
 const numSem = dt => { const j = plusJours(debutSemaine(dt), 3); return 1 + Math.floor((j - new Date(j.getFullYear(), 0, 1)) / 864e5 / 7); };
+// Jours fériés : dates fixes + Pâques (calcul de Meeus) : lundi de Pâques, Ascension, lundi de Pentecôte
+const cacheFeries = {};
+function feries(an) {
+  if (cacheFeries[an]) return cacheFeries[an];
+  const a = an % 19, b = Math.floor(an / 100), c = an % 100, dd = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25),
+    g = Math.floor((b - f + 1) / 3), h = (19 * a + b - dd - g + 15) % 30, i = Math.floor(c / 4), k = c % 4,
+    l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451),
+    mois = Math.floor((h + l - 7 * m + 114) / 31), jour = (h + l - 7 * m + 114) % 31 + 1;
+  const paques = new Date(an, mois - 1, jour, 12);
+  const l2 = { [`${an}-01-01`]: "Jour de l'an", [`${an}-05-01`]: 'Fête du travail', [`${an}-05-08`]: 'Victoire 1945', [`${an}-07-14`]: 'Fête nationale',
+    [`${an}-08-15`]: 'Assomption', [`${an}-11-01`]: 'Toussaint', [`${an}-11-11`]: 'Armistice', [`${an}-12-25`]: 'Noël' };
+  l2[ymd(plusJours(paques, 1))] = 'Lundi de Pâques';
+  l2[ymd(plusJours(paques, 39))] = 'Ascension';
+  l2[ymd(plusJours(paques, 50))] = 'Lundi de Pentecôte';
+  return (cacheFeries[an] = l2);
+}
+const ferie = j => feries(+j.slice(0, 4))[j]; // nom du jour férié, ou undefined
 let lundi = debutSemaine(new Date());
 function semaine(n) { lundi = plusJours(lundi, 7 * n); charger(); }
 
@@ -70,14 +89,15 @@ function afficher(p) {
   const vus = avecSam ? jours : jours.slice(0, 5);
   document.getElementById('titre').textContent = `Semaine ${numSem(lundi)} – du ${lundi.toLocaleDateString('fr-FR')} au ${plusJours(lundi, avecSam ? 5 : 4).toLocaleDateString('fr-FR')}`;
   document.getElementById('grille').innerHTML =
-    `<tr><th></th>${vus.map(x => `<th class="${x.nom === 'Sam' ? 'sam' : ''}">${x.nom} ${x.dt.getDate()}/${x.dt.getMonth() + 1}</th>`).join('')}</tr>` +
+    `<tr><th></th>${vus.map(x => `<th class="${x.nom === 'Sam' ? 'sam' : ''}">${x.nom} ${x.dt.getDate()}/${x.dt.getMonth() + 1}${ferie(x.j) ? `<span class="ferie-lib">${ferie(x.j)}</span>` : ''}</th>`).join('')}</tr>` +
     p.ouvriers.map(o => `<tr><td><b>${esc(o.nom)}</b></td>${vus.map(x => {
       const k = o.id + '|' + x.j;
       const a = (abs[k] || []).sort((u, v) => (u.periode > v.periode ? 1 : -1))
         .map(r => `<div class="tag abs">Absent${PERIODES[r.periode] ? `<small>${PERIODES[r.periode]}</small>` : ''}</div>`).join('');
       const t = (aff[k] || []).map(r => `<div class="tag" style="background:${esc(r.couleur)}">${esc(r.affaire)}<small>${esc(r.action)}</small></div>`).join('');
       const nt = (notes[k] || []).map(r => `<div class="note">📝 ${esc(r.texte)}</div>`).join('');
-      return `<td class="cell ${x.nom === 'Sam' ? 'sam' : ''}">${a}${t}${nt}</td>`;
+      const fe = ferie(x.j) && !a && !t ? '<span class="ferie-lib">Férié</span>' : '';
+      return `<td class="cell ${x.nom === 'Sam' ? 'sam' : ''} ${ferie(x.j) ? 'ferie' : ''}">${fe}${a}${t}${nt}</td>`;
     }).join('')}</tr>`).join('');
 }
 charger();
