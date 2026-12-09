@@ -568,21 +568,24 @@ function editerNote(ev, oid, jour) {
 async function poserPeriode() {
   choisirAbsence();
   const oid = $('perOuv').value, du = $('perDu').value, au = $('perAu').value;
+  const ids = oid === 'ALL' ? d.ouvriers.map(o => o.id) : [oid]; // ALL : tous les ouvriers d'un coup
   if (!oid || !du || !au || au < du) return alert('Choisissez un ouvrier et des dates (du … au …).');
   if ((new Date(au) - new Date(du)) / 864e5 > 366) return alert('Période trop longue (1 an maximum).');
   // Absences déjà posées sur la période (même hors semaine affichée), pour les remplacer proprement et pouvoir annuler
   try {
-    const f = q => q.eq('ouvrier_id', oid).gte('jour', du).lte('jour', au);
+    const f = q => q.in('ouvrier_id', ids).gte('jour', du).lte('jour', au);
     for (const r of await toutes('absences', f)) appliquerLocal({ t: 'absences', apres: r });
     if (rh) for (const r of await toutes('absences_motifs', f)) appliquerLocal({ t: 'absences_motifs', apres: r });
   } catch (e) { return alert('Lecture impossible : ' + e.message); }
   const ch = []; let n = 0;
   for (let j = new Date(du + 'T12:00'); ymd(j) <= au; j.setDate(j.getDate() + 1)) {
     if (j.getDay() === 0 || j.getDay() === 6 || ferie(ymd(j))) continue; // lundi au vendredi, hors jours fériés
-    n++; ch.push(...chPoser(oid, ymd(j)));
+    n++; for (const o of ids) ch.push(...chPoser(o, ymd(j)));
   }
   if (!ch.length) return alert('Rien à poser : cette absence est déjà sur toute la période.');
-  modifier(ch, `Absence ${libelleSel()} : ${nomO(oid)} du ${fr(du)} au ${fr(au)} (${n} jour(s) ouvré(s))`);
+  if (oid === 'ALL' && !confirm(`Poser ${libelleSel()} sur les ${ids.length} ouvriers, ${n} jour(s) ouvré(s) du ${fr(du)} au ${fr(au)} ?
+(« Annuler » défait tout d'un coup.)`)) return;
+  modifier(ch, `Absence ${libelleSel()} : ${oid === 'ALL' ? 'tous les ouvriers' : nomO(oid)} du ${fr(du)} au ${fr(au)} (${n} jour(s) ouvré(s))`);
 }
 // Fichier CSV (s'ouvre dans Excel) : tableau salariés × motifs en jours, puis le détail
 async function recapAbsences() {
@@ -795,7 +798,7 @@ function rendu() {
     .map(f => `<option value="${esc(f)}">`).join('');
   $('fonctionPdf').checked = d.fonctionPdf;
   const perOuv = $('perOuv').value;
-  $('perOuv').innerHTML = '<option value="">— Ouvrier —</option>' + d.ouvriers.map(o => `<option value="${o.id}">${esc(o.nom)}</option>`).join('');
+  $('perOuv').innerHTML = '<option value="">— Ouvrier —</option><option value="ALL">ALL (tous les ouvriers)</option>' + d.ouvriers.map(o => `<option value="${o.id}">${esc(o.nom)}</option>`).join('');
   $('perOuv').value = perOuv;
   $('boxAbs').classList.toggle('actif', sel?.type === 'absence');
   $('btnNote').classList.toggle('actif', sel?.type === 'note');
