@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Planning</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font-family: Segoe UI, sans-serif; margin: 0; padding: 10px; color: #222; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+  .bar button { font-size: 16px; padding: 4px 10px; }
+  #titre { font-size: 18px; }
+  #maj { color: #777; font-size: 12px; }
+  .grille { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 700px; table-layout: fixed; }
+  th, td { border: 1px solid #bbb; padding: 4px; vertical-align: top; }
+  th:first-child, td:first-child { width: 130px; position: sticky; left: 0; background: #fff; }
+  td.cell { height: 50px; }
+  .sam { background: #f3f3f3; }
+  .tag { font-size: 12px; padding: 2px 4px; margin-bottom: 2px; border-radius: 3px; }
+  .tag small { display: block; font-size: 15px; font-weight: 600; }
+  .abs { background: #ff9a9a; font-weight: 600; }
+  .note { font-size: 12px; font-style: italic; background: #fffbe0; border-radius: 3px; padding: 1px 3px; }
+  #erreur { color: #a00; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button onclick="semaine(-1)">◀</button>
+  <strong id="titre"></strong>
+  <button onclick="semaine(1)">▶</button>
+  <button onclick="lundi = debutSemaine(new Date()); charger()">Aujourd'hui</button>
+  <span id="maj"></span>
+</div>
+<div id="erreur"></div>
+<div class="grille"><table id="grille"></table></div>
+<script>
+// Page visiteur (lecture seule, sans connexion). Elle n'a accès à aucune table : la base ne lui renvoie que le planning,
+// et seulement avec la clé du lien (…/visiteur.html?cle=…). Les absences arrivent sans motif.
+const URL_BASE = 'https://smwfxexxsefqdgmityzk.supabase.co', CLE_API = 'sb_publishable_MDDR8X09JTUkSfN9YtciCA_KQ4VFDwd';
+const cle = new URLSearchParams(location.search).get('cle') || '';
+const JOURS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'], PERIODES = { M: 'Matin', A: 'Après-midi' };
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const ymd = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+const plusJours = (dt, n) => { const r = new Date(dt); r.setDate(r.getDate() + n); return r; };
+function debutSemaine(dt) { const r = new Date(dt); r.setHours(12, 0, 0, 0); r.setDate(r.getDate() - (r.getDay() + 6) % 7); return r; }
+const numSem = dt => { const j = plusJours(debutSemaine(dt), 3); return 1 + Math.floor((j - new Date(j.getFullYear(), 0, 1)) / 864e5 / 7); };
+let lundi = debutSemaine(new Date());
+function semaine(n) { lundi = plusJours(lundi, 7 * n); charger(); }
+
+let num = 0;
+async function charger() {
+  const n = ++num;
+  try {
+    const r = await fetch(`${URL_BASE}/rest/v1/rpc/planning_visiteur`, {
+      method: 'POST', headers: { apikey: CLE_API, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ p_cle: cle, p_debut: ymd(lundi), p_fin: ymd(plusJours(lundi, 5)) }) });
+    if (n !== num) return;
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message === 'lien invalide' ? 'Lien invalide ou expiré : demandez le bon lien au bureau.' : 'Planning indisponible pour le moment.');
+    afficher(await r.json());
+    document.getElementById('erreur').textContent = '';
+    document.getElementById('maj').textContent = 'mis à jour à ' + new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  } catch (e) { if (n === num) document.getElementById('erreur').textContent = e.message.startsWith('Lien') || e.message.startsWith('Planning') ? e.message : 'Pas de connexion internet ?'; }
+}
+function afficher(p) {
+  const jours = JOURS.map((nom, i) => ({ nom, j: ymd(plusJours(lundi, i)), dt: plusJours(lundi, i) }));
+  const parCase = (l) => { const m = {}; for (const x of l) (m[x.ouvrier_id + '|' + x.jour] = m[x.ouvrier_id + '|' + x.jour] || []).push(x); return m; };
+  const aff = parCase(p.affectations), abs = parCase(p.absences), notes = parCase(p.notes);
+  // Samedi affiché seulement s'il y a quelque chose
+  const avecSam = Object.keys({ ...aff, ...abs, ...notes }).some(k => k.endsWith('|' + jours[5].j));
+  const vus = avecSam ? jours : jours.slice(0, 5);
+  document.getElementById('titre').textContent = `Semaine ${numSem(lundi)} – du ${lundi.toLocaleDateString('fr-FR')} au ${plusJours(lundi, avecSam ? 5 : 4).toLocaleDateString('fr-FR')}`;
+  document.getElementById('grille').innerHTML =
+    `<tr><th></th>${vus.map(x => `<th class="${x.nom === 'Sam' ? 'sam' : ''}">${x.nom} ${x.dt.getDate()}/${x.dt.getMonth() + 1}</th>`).join('')}</tr>` +
+    p.ouvriers.map(o => `<tr><td><b>${esc(o.nom)}</b></td>${vus.map(x => {
+      const k = o.id + '|' + x.j;
+      const a = (abs[k] || []).sort((u, v) => (u.periode > v.periode ? 1 : -1))
+        .map(r => `<div class="tag abs">Absent${PERIODES[r.periode] ? `<small>${PERIODES[r.periode]}</small>` : ''}</div>`).join('');
+      const t = (aff[k] || []).map(r => `<div class="tag" style="background:${esc(r.couleur)}">${esc(r.affaire)}<small>${esc(r.action)}</small></div>`).join('');
+      const nt = (notes[k] || []).map(r => `<div class="note">📝 ${esc(r.texte)}</div>`).join('');
+      return `<td class="cell ${x.nom === 'Sam' ? 'sam' : ''}">${a}${t}${nt}</td>`;
+    }).join('')}</tr>`).join('');
+}
+charger();
+setInterval(() => { if (!document.hidden) charger(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) charger(); });
+</script>
+</body>
+</html>
