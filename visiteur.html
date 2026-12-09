@@ -93,7 +93,7 @@ function afficher(p) {
     p.ouvriers.map(o => `<tr><td><b>${esc(o.nom)}</b></td>${vus.map(x => {
       const k = o.id + '|' + x.j;
       const a = (abs[k] || []).sort((u, v) => (u.periode > v.periode ? 1 : -1))
-        .map(r => `<div class="tag abs">Absent${PERIODES[r.periode] ? `<small>${PERIODES[r.periode]}</small>` : ''}</div>`).join('');
+        .map(r => `<div class="tag abs" ${r.libelle ? 'style="background:#c3b5e8"' : ''}>${esc(r.libelle || 'Absent')}${PERIODES[r.periode] ? `<small>${PERIODES[r.periode]}</small>` : ''}</div>`).join('');
       const t = (aff[k] || []).map(r => `<div class="tag" style="background:${esc(r.couleur)}">${esc(r.affaire)}<small>${esc(r.action)}</small></div>`).join('');
       const nt = (notes[k] || []).map(r => `<div class="note">📝 ${esc(r.texte)}</div>`).join('');
       const fe = ferie(x.j) && !a && !t ? '<span class="ferie-lib">Férié</span>' : '';
