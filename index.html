@@ -16,10 +16,6 @@
   .aff { border-left: 6px solid; background: #fff; padding: 6px; margin-bottom: 8px; }
   .aff b { display: flex; justify-content: space-between; }
   details.sec > summary { font-size: 15px; font-weight: bold; margin: 16px 0 6px; cursor: pointer; }
-  .aff > summary { list-style: none; cursor: pointer; }
-  .aff > summary::-webkit-details-marker { display: none; }
-  .aff > summary b::before { content: '▸ '; } .aff[open] > summary b::before { content: '▾ '; }
-  .aff > summary b { display: flex; } .aff > summary b span { margin-left: auto; }
   .act { cursor: pointer; padding: 3px 6px; margin: 2px 0; border-radius: 3px; display: flex; justify-content: space-between; }
   .act:hover { background: #eee; }
   .act.sel { outline: 2px solid #000; background: #ffd; }
@@ -208,7 +204,6 @@ const CLES = { ouvriers: ['id'], affaires: ['id'], actions: ['id'], affectations
 const rows = { ouvriers: [], affaires: [], actions: [], affectations: [], absences: [], absences_motifs: [], notes: [], reglages: [] };
 let d = { ouvriers: [], affaires: [], affect: {}, qui: {}, abs: {}, notes: {}, fonctionPdf: false };
 let moi = null, rh = false, admin = false, canal = null;
-const affOuvertes = new Set(); // affaires dépliées dans la liste
 let sel = null;            // { type: 'action', id } ou { type: 'absence', motif, periode }
 let vue = 'semaine', impression = false, dernierClic = null, joursAffiches = [];
 let lundi = debutSemaine(new Date());
@@ -481,7 +476,6 @@ function cloturer(afid) {
 }
 function rouvrir(afid) { modifier([maj('affaires', afid, { cloturee: false, couleur: nouvelleCouleur() })], `Affaire rouverte : ${ligne('affaires', afid).nom}`); }
 function ajoutAction(afid) {
-  affOuvertes.add(afid);
   const nom = prompt("Nom de l'action :");
   if (!nom || !nom.trim()) return;
   const ac = { id: id(), affaire_id: afid, nom: nom.trim(), cree_le: maintenant() };
@@ -934,13 +928,12 @@ function rendu() {
   const trouve = a => !q || [a.nom, ...a.actions.map(ac => ac.nom)].some(n => sansAccent(n).includes(q));
   const closes = d.affaires.filter(a => a.cloturee && trouve(a));
   $('listeAff').innerHTML = d.affaires.filter(a => !a.cloturee && trouve(a)).map(a => `
-    <details class="aff" style="border-color:${a.couleur}" ${q || affOuvertes.has(a.id) || a.actions.some(ac => sel?.id === ac.id) ? 'open' : ''}
-      ontoggle="this.open ? affOuvertes.add('${a.id}') : affOuvertes.delete('${a.id}')">
-      <summary><b>${esc(a.nom)} <span onclick="event.preventDefault()"><button onclick="ajoutAction('${a.id}')">+ action</button><button class="x" title="Renommer" onclick="renommer('affaires','${a.id}')">✎</button><button title="Clôturer l'affaire" onclick="cloturer('${a.id}')">Clôturer</button><button class="x" title="Supprimer" onclick="suppAffaire('${a.id}')">✕</button></span></b></summary>
+    <div class="aff" style="border-color:${a.couleur}">
+      <b>${esc(a.nom)} <span><button onclick="ajoutAction('${a.id}')">+ action</button><button class="x" title="Renommer" onclick="renommer('affaires','${a.id}')">✎</button><button title="Clôturer l'affaire" onclick="cloturer('${a.id}')">Clôturer</button><button class="x" title="Supprimer" onclick="suppAffaire('${a.id}')">✕</button></span></b>
       ${a.actions.map(ac => { const s = sel?.type === 'action' && sel.id === ac.id;
         return `<div class="act ${s ? 'sel' : ''}" style="background:${s ? '' : a.couleur}" onclick="choisirAction('${ac.id}')">
         ${esc(ac.nom)}<span><button class="x" title="Renommer" onclick="event.stopPropagation();renommer('actions','${ac.id}')">✎</button><button class="x" onclick="event.stopPropagation();suppAction('${ac.id}')">✕</button></span></div>`; }).join('')}
-    </details>`).join('') + (closes.length ? `
+    </div>`).join('') + (closes.length ? `
     <details><summary>Affaires clôturées (${closes.length})</summary>
       ${closes.map(a => `<div class="row"><span style="flex:1">${esc(a.nom)}</span><button onclick="rouvrir('${a.id}')">Rouvrir</button></div>`).join('')}
     </details>` : '');
