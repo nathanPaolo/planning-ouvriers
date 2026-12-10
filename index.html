@@ -131,6 +131,8 @@
 
   <h2>Affaires et actions</h2>
   <div class="row"><input id="nouvAff" placeholder="Nouvelle affaire"><button onclick="ajoutAffaire()">+</button></div>
+  <div class="row" id="ligneBible" hidden><button style="flex:1" onclick="$('ficBible').click()" title="Crée les affaires en cours et clôture les affaires facturées, d'après le fichier BIBLE (feuille « Num affaire »)">📘 Lire la bible (Excel)</button>
+    <input type="file" id="ficBible" accept=".xlsx" hidden onchange="lireBible(this.files[0]); this.value = ''"></div>
   <div class="row"><input id="cherche" type="search" placeholder="🔍 Chercher une affaire ou une action" oninput="rendu()"></div>
   <div id="listeAff"></div>
 
@@ -166,6 +168,11 @@
   <table id="grille"></table>
   <p id="piedPdf">Planning théorique : battez-le si vous pouvez 😉 En cas d'avance ou de retard, merci de prévenir le bureau rapidement.</p>
 </main>
+<dialog id="dlgBible">
+  <div class="row"><b style="flex:1">Lecture de la bible</b><button onclick="dlgBible.close()">Fermer</button></div>
+  <div id="contenuBible" style="font-size:14px"></div>
+  <div class="row" style="margin-top:8px"><button style="flex:1" onclick="appliquerBible()">Appliquer les lignes cochées</button></div>
+</dialog>
 <dialog id="dlgJournal">
   <div class="row"><b style="flex:1">Journal des modifications (500 dernières)</b>
     <input id="filtreJ" type="search" placeholder="Filtrer (nom, affaire, date…)" oninput="afficherJournal()">
@@ -281,7 +288,7 @@ async function demarrer(session) {
   moi = data[0].prenom || session.user.email;
   admin = !!data[0].admin; rh = admin || !!data[0].rh;
   $('moi').innerHTML = `Connecté : <b>${esc(moi)}</b>${admin ? ' (admin)' : rh ? ' (RH)' : ''} · <a href="#" onclick="changerMdp();return false">mot de passe</a> · <a href="#" onclick="seDeconnecter();return false">déconnexion</a>`;
-  $('btnImport').hidden = $('blocSauv').hidden = !admin;
+  $('btnImport').hidden = $('blocSauv').hidden = $('ligneBible').hidden = !admin;
   $('motifAbs').innerHTML = [...MOTIFS_PUBLICS, ...(rh ? MOTIFS_CONFIDENTIELS : ['Absent'])].map(m => `<option>${m}</option>`).join('');
   $('moisRecap').value = ymd(new Date()).slice(0, 7);
   document.body.classList.remove('horsLigne');
@@ -671,6 +678,115 @@ async function vueAffaires() {
       return `<tr style="background:${a.cloturee ? GRIS_CLOTURE : a.couleur}">${cellules(total(l.map(ac => st[ac.id])), `<b>${esc(a.nom)}</b>${a.cloturee ? ' (clôturée)' : ''}`)}</tr>` +
         l.map(ac => `<tr class="ssAct">${cellules(st[ac.id], esc(ac.nom))}</tr>`).join('');
     }).join('');
+}
+
+// ---- Lecture de la bible (fichier Excel des affaires), admin seulement ----
+// Un .xlsx est un zip de fichiers XML : on le lit avec les outils du navigateur (DecompressionStream), sans bibliothèque.
+async function lireZip(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), dec = new TextDecoder(), f = {};
+  let fin = buf.byteLength - 22;
+  while (fin >= 0 && dv.getUint32(fin, true) !== 0x06054b50) fin--;
+  if (fin < 0) throw new Error("ce n'est pas un fichier Excel (.xlsx)");
+  for (let i = 0, p = dv.getUint32(fin + 16, true); i < dv.getUint16(fin + 10, true); i++) {
+    const lNom = dv.getUint16(p + 28, true);
+    f[dec.decode(u8.subarray(p + 46, p + 46 + lNom))] = { methode: dv.getUint16(p + 10, true), taille: dv.getUint32(p + 20, true), local: dv.getUint32(p + 42, true) };
+    p += 46 + lNom + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+  }
+  return async nom => {
+    const e = f[nom.replace(/^\//, '')];
+    if (!e) return null;
+    const debut = e.local + 30 + dv.getUint16(e.local + 26, true) + dv.getUint16(e.local + 28, true), brut = u8.subarray(debut, debut + e.taille);
+    const octets = e.methode === 0 ? brut : new Uint8Array(await new Response(new Blob([brut]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    return new DOMParser().parseFromString(dec.decode(octets), 'application/xml');
+  };
+}
+// Lignes de la feuille « Num affaire » : { num, ref, etat, fond: { theme, tint, rgb } } (fond = couleur de la cellule « Ref du devis »)
+async function lignesBible(fichier) {
+  const lire = await lireZip(await fichier.arrayBuffer());
+  const txt = el => [...el.getElementsByTagName('t')].map(t => t.textContent).join('');
+  const ss = [...((await lire('xl/sharedStrings.xml'))?.getElementsByTagName('si') || [])].map(txt);
+  const styles = await lire('xl/styles.xml');
+  const fonds = [...styles.getElementsByTagName('fills')[0].children].map(fi => {
+    const pf = fi.getElementsByTagName('patternFill')[0], c = pf?.getElementsByTagName('fgColor')[0];
+    return !c || !pf.getAttribute('patternType') || pf.getAttribute('patternType') === 'none' ? null
+      : { theme: c.getAttribute('theme'), tint: +(c.getAttribute('tint') || 0), rgb: c.getAttribute('rgb') };
+  });
+  const xfs = [...styles.getElementsByTagName('cellXfs')[0].children].map(x => fonds[+(x.getAttribute('fillId') || 0)]);
+  const classeur = await lire('xl/workbook.xml'), liens = await lire('xl/_rels/workbook.xml.rels');
+  const feuille = [...classeur.getElementsByTagName('sheet')].find(f => f.getAttribute('name').trim().toLowerCase() === 'num affaire');
+  if (!feuille) throw new Error('feuille « Num affaire » introuvable');
+  const cible = [...liens.getElementsByTagName('Relationship')].find(r => r.getAttribute('Id') === feuille.getAttribute('r:id')).getAttribute('Target');
+  const xml = await lire(cible.startsWith('/') ? cible : 'xl/' + cible);
+  const lignes = [...xml.getElementsByTagName('row')].map(r => {
+    const l = {};
+    for (const c of r.getElementsByTagName('c')) {
+      const col = c.getAttribute('r').replace(/\d+/g, ''), v = c.getElementsByTagName('v')[0], t = c.getAttribute('t');
+      l[col] = { val: t === 's' ? ss[+v?.textContent] : t === 'inlineStr' ? txt(c) : v?.textContent ?? '', fond: xfs[+(c.getAttribute('s') || 0)] };
+    }
+    return l;
+  });
+  // Colonnes repérées par leur titre (ligne 1), pas par leur position
+  const titres = lignes[0] || {}, colDe = nom => Object.keys(titres).find(k => sansAccent(String(titres[k].val || '')).trim() === nom);
+  const [cRef, cNum, cEtat] = ['ref du devis', 'num affaire', 'etat'].map(colDe);
+  if (!cRef || !cNum || !cEtat) throw new Error('colonnes « Ref du devis », « Num Affaire » ou « Etat » introuvables');
+  return lignes.slice(1).map(l => ({ num: String(l[cNum]?.val || '').trim(), ref: String(l[cRef]?.val || '').replace(/\s+/g, ' ').trim(),
+    etat: String(l[cEtat]?.val || '').trim(), fond: l[cRef]?.fond || l[cNum]?.fond }));
+}
+// Numéro d'affaire comparable : « 26-104 », « 26104 », « 26104-Cloture… » → « 26104 ». Seuls les numéros comptent, jamais les noms.
+const numAffaire = nom => (String(nom).match(/^\s*(\d[\d-]*\d)/)?.[1] || '').replace(/-/g, '');
+// Ligne orange (couleur « accent 2 » du thème) = affaire facturée à 100 % = clôturée ; ligne grise = annulée / doublon
+const estOrange = f => f?.theme === '5';
+const estGris = f => (f?.theme === '0' || f?.theme === '2') && f.tint < 0;
+let propBible = null;
+async function lireBible(fichier) {
+  if (!fichier || !admin) return;
+  let lignes;
+  try { lignes = await lignesBible(fichier); }
+  catch (e) { return alert('Lecture impossible : ' + e.message + (e.name === 'NotReadableError' ? '\n(Fermez le fichier dans Excel puis réessayez.)' : '')); }
+  const parNum = {}; // une ou plusieurs lignes par numéro : en cours si au moins une ligne est en cours
+  let sansNum = 0;
+  for (const l of lignes) {
+    if (!/^\d{2}-\d+$/.test(l.num)) { if (l.ref || l.num) sansNum++; continue; } // pas de numéro = devis non validé
+    const ignoree = estGris(l.fond) || /annul|doublon|plus d.actualit/i.test(sansAccent(l.etat));
+    const close = estOrange(l.fond) || /^facture( 100 ?%)?$/.test(sansAccent(l.etat));
+    const x = parNum[l.num] = parNum[l.num] || { num: l.num, ref: l.ref, etats: [] };
+    x.etats.push(ignoree ? 'ignoree' : close ? 'close' : 'encours');
+  }
+  const planning = {};
+  for (const a of d.affaires) { const n = numAffaire(a.nom); if (n) (planning[n] = planning[n] || []).push(a); }
+  const p = propBible = { creer: [], clore: [], aJour: 0, closesAbsentes: 0, ignorees: [], sansNum };
+  for (const x of Object.values(parNum)) {
+    const etat = x.etats.includes('encours') ? 'encours' : x.etats.includes('close') ? 'close' : 'ignoree';
+    const existantes = planning[x.num.replace('-', '')] || [];
+    if (etat === 'ignoree') p.ignorees.push(x);
+    else if (etat === 'encours') existantes.length ? p.aJour++ : p.creer.push(x);
+    else if (!existantes.length) p.closesAbsentes++;
+    else for (const a of existantes) a.cloturee ? p.aJour++ : p.clore.push({ id: a.id, nom: a.nom, ref: x.ref });
+  }
+  const liste = (l, cle, texte) => l.map((x, i) => `<label style="display:block"><input type="checkbox" checked data-${cle}="${i}"> ${texte(x)}</label>`).join('');
+  $('contenuBible').innerHTML = `
+    <h3>À créer (${p.creer.length}) <small>— en cours dans la bible, absentes du planning ; action « à compléter »</small></h3>
+    ${liste(p.creer, 'creer', x => esc(`${x.num} - ${x.ref}`)) || 'Aucune.'}
+    <h3>À clôturer (${p.clore.length}) <small>— ligne orange (facturée à 100 %) dans la bible</small></h3>
+    ${liste(p.clore, 'clore', x => `${esc(x.nom)} <small style="color:#666">(bible : ${esc(x.ref)})</small>`) || 'Aucune.'}
+    <details><summary>Rien à faire : ${p.aJour} déjà à jour · ${p.closesAbsentes} facturées absentes du planning · ${p.sansNum} devis sans numéro (non validés) · ${p.ignorees.length} annulées / doublons</summary>
+      ${p.ignorees.map(x => esc(`${x.num} - ${x.ref}`)).join('<br>')}</details>`;
+  $('dlgBible').showModal();
+}
+function appliquerBible() {
+  const ch = [], prises = new Set(d.affaires.filter(a => !a.cloturee).map(a => a.couleur)), t0 = Date.now();
+  let nc = 0, nf = 0;
+  for (const cb of document.querySelectorAll('#contenuBible input[data-creer]:checked')) {
+    const x = propBible.creer[+cb.dataset.creer], idA = id(), couleur = nouvelleCouleur(prises), cree_le = new Date(t0 + nc++).toISOString();
+    prises.add(couleur);
+    ch.push({ t: 'affaires', apres: { id: idA, nom: x.ref ? `${x.num} - ${x.ref}` : x.num, couleur, cloturee: false, cree_le } },
+      { t: 'actions', apres: { id: id(), affaire_id: idA, nom: 'à compléter', cree_le } });
+  }
+  for (const cb of document.querySelectorAll('#contenuBible input[data-clore]:checked')) { ch.push(maj('affaires', propBible.clore[+cb.dataset.clore].id, { cloturee: true })); nf++; }
+  if (!ch.length) return alert('Rien de coché.');
+  modifier(ch, `Lecture de la bible : ${nc} affaire(s) créée(s), ${nf} clôturée(s)`);
+  $('dlgBible').close();
+  alert(`${nc} affaire(s) créée(s), ${nf} clôturée(s).\n« Annuler » défait tout d'un coup si besoin.`);
 }
 
 // ---- Journal ----
