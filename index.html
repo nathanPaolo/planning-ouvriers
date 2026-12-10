@@ -209,7 +209,7 @@ const CLES = { ouvriers: ['id'], affaires: ['id'], actions: ['id'], affectations
 // Lignes telles qu'en base (affectations, absences, notes : période affichée seulement), et d = vue arrangée pour l'affichage
 const rows = { ouvriers: [], affaires: [], actions: [], affectations: [], absences: [], absences_motifs: [], notes: [], retards: [], reglages: [] };
 let d = { ouvriers: [], affaires: [], affect: {}, qui: {}, abs: {}, notes: {}, retards: {}, fonctionPdf: false };
-let moi = null, rh = false, admin = false, canal = null;
+let moi = null, rh = false, admin = false, triAlpha = false, canal = null;
 let sel = null;            // { type: 'action', id } ou { type: 'absence', motif, periode }
 let vue = 'semaine', impression = false, dernierClic = null, joursAffiches = [];
 let lundi = debutSemaine(new Date());
@@ -288,14 +288,14 @@ async function nouveauMdpApresLien() {
   }
 }
 async function demarrer(session) {
-  const { data, error } = await sb.from('utilisateurs').select('prenom, rh, admin').eq('email', session.user.email.toLowerCase());
+  const { data, error } = await sb.from('utilisateurs').select('*').eq('email', session.user.email.toLowerCase());
   if (error || !data.length) {
     await sb.auth.signOut();
     $('msgCnx').textContent = error ? 'Erreur base : ' + error.message : "Ce compte n'est pas autorisé à utiliser le planning.";
     return;
   }
   moi = data[0].prenom || session.user.email;
-  admin = !!data[0].admin; rh = admin || !!data[0].rh;
+  admin = !!data[0].admin; rh = admin || !!data[0].rh; triAlpha = !!data[0].tri_alpha;
   $('moi').innerHTML = `Connecté : <b>${esc(moi)}</b>${admin ? ' (admin)' : rh ? ' (RH)' : ''} · <a href="#" onclick="changerMdp();return false">mot de passe</a> · <a href="#" onclick="seDeconnecter();return false">déconnexion</a>`;
   $('btnImport').hidden = $('blocSauv').hidden = $('ligneBible').hidden = !admin;
   $('blocRetard').hidden = !rh;
@@ -345,9 +345,12 @@ async function toutes(t, filtre = q => q) {
 }
 // Construit d à partir des lignes, puis réaffiche
 const parDate = (a, b) => (a.cree_le < b.cree_le ? -1 : a.cree_le > b.cree_le ? 1 : a.id < b.id ? -1 : 1);
+// Ordre alphabétique par nom de famille (« Prénom Nom » : tout ce qui suit le premier mot), pour les comptes « tri_alpha »
+const nomFamille = n => n.trim().split(/\s+/).slice(1).join(' ') || n;
+const parNom = (a, b) => nomFamille(a.nom).localeCompare(nomFamille(b.nom), 'fr', { sensitivity: 'base' }) || a.nom.localeCompare(b.nom, 'fr');
 function construire() {
   d = {
-    ouvriers: [...rows.ouvriers].sort((a, b) => a.ordre - b.ordre || (a.id < b.id ? -1 : 1)),
+    ouvriers: [...rows.ouvriers].sort(triAlpha ? parNom : (a, b) => a.ordre - b.ordre || (a.id < b.id ? -1 : 1)),
     affaires: [...rows.affaires].sort(parDate).map(a => ({ ...a, actions: rows.actions.filter(ac => ac.affaire_id === a.id).sort(parDate) })),
     affect: {}, qui: {}, abs: {}, notes: {}, retards: {},
     fonctionPdf: !!rows.reglages.find(r => r.cle === 'fonctionPdf')?.valeur,
@@ -950,7 +953,7 @@ addEventListener('afterprint', () => {
 function rendu() {
   $('listeOuv').innerHTML = d.ouvriers.map((o, i) =>
     `<div class="row"><span style="flex:1">${esc(o.nom)}${o.fonction ? ` <small style="color:#666">– ${esc(o.fonction)}</small>` : ''}</span>
-      <button class="x" title="Monter" ${i ? '' : 'disabled'} onclick="deplacerOuvrier(${i},-1)">▲</button><button class="x" title="Descendre" ${i < d.ouvriers.length - 1 ? '' : 'disabled'} onclick="deplacerOuvrier(${i},1)">▼</button>
+      ${triAlpha ? '' : `<button class="x" title="Monter" ${i ? '' : 'disabled'} onclick="deplacerOuvrier(${i},-1)">▲</button><button class="x" title="Descendre" ${i < d.ouvriers.length - 1 ? '' : 'disabled'} onclick="deplacerOuvrier(${i},1)">▼</button>`}
       <button class="x" title="Fonction" onclick="changerFonction('${o.id}')">✎</button><button class="x" onclick="suppOuvrier('${o.id}')">✕</button></div>`).join('');
   $('fonctions').innerHTML = [...new Set(['Soudeur', 'Poseur', 'Magasinier', ...d.ouvriers.map(o => o.fonction).filter(Boolean)])]
     .map(f => `<option value="${esc(f)}">`).join('');
