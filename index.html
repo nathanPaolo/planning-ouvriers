@@ -37,6 +37,7 @@
   .tag:hover { text-decoration: line-through; outline: 1px solid #a00; }
   .tag.conflit { outline: 2px solid #d00; }
   .tag.conflit::before { content: '⚠ '; }
+  .retard { font-size: 12px; font-weight: bold; color: #a33; background: #ffe3e3; border-radius: 3px; padding: 1px 3px; margin-bottom: 2px; }
   .note { font-size: 12px; font-style: italic; color: #333; background: #fffbe0; border-radius: 3px; padding: 1px 3px; }
   /* Vue 4 semaines : cases compactes, l'action est dans l'info-bulle */
   table.compact { min-width: 1500px; }
@@ -163,6 +164,7 @@
     <label id="lblFonc"><input type="checkbox" id="fonctionPdf" onchange="changerReglage('fonctionPdf', this.checked)"> Fonctions sur le PDF (sans message)</label>
     <button id="btnCopier" onclick="copierSemainePrec()" title="Recopie les affaires de la semaine d'avant sur la semaine affichée (sans les absences)">Copier la semaine précédente</button>
     <button id="btnNote" onclick="choisirMode('note')" title="Puis toucher une case pour écrire sa note (adresse, heure, véhicule…)">📝 Note</button>
+    <button id="btnRetard" hidden onclick="choisirMode('retard')" title="Puis toucher une case pour saisir le retard en minutes (RH seulement)">⏱ Retard</button>
     <button id="btnDepl" onclick="choisirMode('deplacer')" title="Toucher une affaire placée, puis la case où la mettre (pratique sur tablette)">✥ Déplacer</button>
     <button id="btnAnnuler" onclick="annuler()" title="Ctrl+Z">↶ Annuler</button>
     <button onclick="ouvrirJournal()">Journal</button>
@@ -198,11 +200,11 @@ const PERIODES = { J: 'Journée', M: 'Matin', A: 'Après-midi' };
 const ORDRE_P = { J: 0, M: 1, A: 2 };
 // Clé primaire de chaque table, pour retrouver une ligne
 const CLES = { ouvriers: ['id'], affaires: ['id'], actions: ['id'], affectations: ['ouvrier_id', 'jour', 'action_id'],
-  absences: ['ouvrier_id', 'jour', 'periode'], absences_motifs: ['ouvrier_id', 'jour', 'periode'], notes: ['ouvrier_id', 'jour'], reglages: ['cle'] };
+  absences: ['ouvrier_id', 'jour', 'periode'], absences_motifs: ['ouvrier_id', 'jour', 'periode'], notes: ['ouvrier_id', 'jour'], retards: ['ouvrier_id', 'jour'], reglages: ['cle'] };
 
 // Lignes telles qu'en base (affectations, absences, notes : période affichée seulement), et d = vue arrangée pour l'affichage
-const rows = { ouvriers: [], affaires: [], actions: [], affectations: [], absences: [], absences_motifs: [], notes: [], reglages: [] };
-let d = { ouvriers: [], affaires: [], affect: {}, qui: {}, abs: {}, notes: {}, fonctionPdf: false };
+const rows = { ouvriers: [], affaires: [], actions: [], affectations: [], absences: [], absences_motifs: [], notes: [], retards: [], reglages: [] };
+let d = { ouvriers: [], affaires: [], affect: {}, qui: {}, abs: {}, notes: {}, retards: {}, fonctionPdf: false };
 let moi = null, rh = false, admin = false, canal = null;
 let sel = null;            // { type: 'action', id } ou { type: 'absence', motif, periode }
 let vue = 'semaine', impression = false, dernierClic = null, joursAffiches = [];
@@ -292,6 +294,7 @@ async function demarrer(session) {
   admin = !!data[0].admin; rh = admin || !!data[0].rh;
   $('moi').innerHTML = `Connecté : <b>${esc(moi)}</b>${admin ? ' (admin)' : rh ? ' (RH)' : ''} · <a href="#" onclick="changerMdp();return false">mot de passe</a> · <a href="#" onclick="seDeconnecter();return false">déconnexion</a>`;
   $('btnImport').hidden = $('blocSauv').hidden = $('ligneBible').hidden = !admin;
+  $('btnRetard').hidden = !rh;
   $('motifAbs').innerHTML = [...MOTIFS_PUBLICS, ...(rh ? MOTIFS_CONFIDENTIELS : ['Absent'])].map(m => `<option>${m}</option>`).join('');
   $('moisRecap').value = ymd(new Date()).slice(0, 7);
   document.body.classList.remove('horsLigne');
@@ -321,6 +324,8 @@ async function recharger() {
   const err = res.find(r => r.error);
   if (err) { $('hint').textContent = '⚠ Impossible de lire le planning : ' + err.error.message; return; }
   [rows.ouvriers, rows.affaires, rows.actions, rows.affectations, rows.absences, rows.absences_motifs, rows.notes, rows.reglages] = res.map(r => r.data);
+  rows.retards = rh ? (await plage('retards')).data || [] : []; // RH seulement ; vide si la table n'existe pas encore
+  if (n !== numChargement) return;
   construire();
   if (vue === 'affaires') vueAffaires();
 }
@@ -340,7 +345,7 @@ function construire() {
   d = {
     ouvriers: [...rows.ouvriers].sort((a, b) => a.ordre - b.ordre || (a.id < b.id ? -1 : 1)),
     affaires: [...rows.affaires].sort(parDate).map(a => ({ ...a, actions: rows.actions.filter(ac => ac.affaire_id === a.id).sort(parDate) })),
-    affect: {}, qui: {}, abs: {}, notes: {},
+    affect: {}, qui: {}, abs: {}, notes: {}, retards: {},
     fonctionPdf: !!rows.reglages.find(r => r.cle === 'fonctionPdf')?.valeur,
   };
   for (const r of rows.affectations) {
@@ -351,6 +356,7 @@ function construire() {
   for (const r of rows.absences) (d.abs[r.ouvrier_id + '|' + r.jour] = d.abs[r.ouvrier_id + '|' + r.jour] || []).push(r);
   for (const l of Object.values(d.abs)) l.sort((a, b) => ORDRE_P[a.periode] - ORDRE_P[b.periode]);
   for (const r of rows.notes) d.notes[r.ouvrier_id + '|' + r.jour] = r;
+  for (const r of rows.retards) d.retards[r.ouvrier_id + '|' + r.jour] = r;
   // Deux affaires en cours de même couleur (créées en même temps sur deux postes) : la plus récente en change à l'écran.
   // L'ordre étant le même partout, tout le monde voit les mêmes couleurs.
   const vues = new Set();
@@ -452,7 +458,7 @@ function changerFonction(oid) {
 }
 async function suppOuvrier(oid) {
   if (!confirm('Supprimer cet ouvrier et tout son planning (affaires, absences, notes) ?')) return;
-  const ch = await suppressionsDatees(['affectations', 'absences_motifs', 'absences', 'notes'], q => q.eq('ouvrier_id', oid));
+  const ch = await suppressionsDatees(['affectations', 'absences_motifs', 'absences', 'notes', ...(rh ? ['retards'] : [])], q => q.eq('ouvrier_id', oid));
   if (ch) modifier([...ch, { t: 'ouvriers', avant: ligne('ouvriers', oid) }], `Ouvrier supprimé : ${nomO(oid)}`);
 }
 function ajoutAffaire() {
@@ -518,6 +524,7 @@ function chPoser(oid, jour) {
 function clicCase(ev, oid, jour) {
   if (!sel) { alert("Sélectionnez d'abord une action ou une absence à gauche."); return; }
   if (sel.type === 'note') return editerNote({ preventDefault() {} }, oid, jour);
+  if (sel.type === 'retard') return editerRetard(oid, jour);
   if (sel.type === 'deplacer') {
     if (!sel.src) return alert("Touchez d'abord l'affaire à déplacer, puis la case où la mettre.");
     const { oid: o, jour: j, aid } = sel.src;
@@ -555,10 +562,12 @@ function deposer(ev, oid, jour) {
 // Clic sur une affaire ou une absence déjà placée : la retire, quelle que soit la sélection
 function retirer(oid, jour, aid) {
   if (sel?.type === 'note') return editerNote({ preventDefault() {} }, oid, jour);
+  if (sel?.type === 'retard') return editerRetard(oid, jour);
   if (sel?.type === 'deplacer') { sel.src = { oid, jour, aid }; return rendu(); } // affaire prise, en attente de la case d'arrivée
   const r = placee(oid, jour, aid); if (r) modifier([{ t: 'affectations', avant: r }], `${nomA(aid)} retiré de ${nomO(oid)} le ${fr(jour)}`); }
 function retirerAbsence(oid, jour, p) {
   if (sel?.type === 'note') return editerNote({ preventDefault() {} }, oid, jour);
+  if (sel?.type === 'retard') return editerRetard(oid, jour);
   if (sel?.type === 'deplacer') return;
   const r = absence(oid, jour, p);
   if (r) modifier(chRetraitAbsence(r), `Absence ${texteAbs(r.libelle, p)} retirée : ${nomO(oid)} le ${fr(jour)}`);
@@ -572,6 +581,19 @@ function editerNote(ev, oid, jour) {
   const texte = t.trim();
   modifier([{ t: 'notes', avant, apres: texte ? { ouvrier_id: oid, jour, texte, maj_par: moi, maj_le: maintenant() } : undefined }],
     texte ? `Note ${nomO(oid)} le ${fr(jour)} : ${texte}` : `Note supprimée : ${nomO(oid)} le ${fr(jour)}`);
+}
+
+// Retard en minutes (RH seulement)
+function editerRetard(oid, jour) {
+  if (!rh) return;
+  const avant = d.retards[oid + '|' + jour];
+  const t = prompt(`Retard de ${nomO(oid)} le ${fr(jour)}, en minutes.\nLaisser vide (ou 0) pour supprimer :`, avant?.minutes || '');
+  if (t === null) return;
+  const minutes = parseInt(t, 10) || 0;
+  if (minutes < 0 || minutes > 600) return alert('Entre 1 et 600 minutes.');
+  if (minutes === (avant?.minutes || 0)) return;
+  modifier([{ t: 'retards', avant, apres: minutes ? { ouvrier_id: oid, jour, minutes, maj_par: moi, maj_le: maintenant() } : undefined }],
+    minutes ? `Retard ${nomO(oid)} le ${fr(jour)} : ${minutes} min` : `Retard supprimé : ${nomO(oid)} le ${fr(jour)}`);
 }
 
 // ---- Absences : période, récapitulatif ----
@@ -602,11 +624,11 @@ async function recapAbsences() {
   const m = $('moisRecap').value;
   if (!m) return alert('Choisissez un mois.');
   const [a, mo] = m.split('-').map(Number), deb = `${m}-01`, fin = ymd(new Date(a, mo, 0, 12));
-  let abs, mot = [];
+  let abs, mot = [], ret = [];
   try {
     const f = q => q.gte('jour', deb).lte('jour', fin);
     abs = await toutes('absences', f);
-    if (rh) mot = await toutes('absences_motifs', f);
+    if (rh) { mot = await toutes('absences_motifs', f); ret = await toutes('retards', f); }
   } catch (e) { return alert('Lecture impossible : ' + e.message); }
   const motif = r => mot.find(x => x.ouvrier_id === r.ouvrier_id && x.jour === r.jour && x.periode === r.periode)?.motif || r.libelle;
   const duree = r => r.periode === 'J' ? 1 : 0.5;
@@ -614,15 +636,20 @@ async function recapAbsences() {
   const tab = {};
   for (const r of abs) { const t = tab[r.ouvrier_id] = tab[r.ouvrier_id] || {}; t[motif(r)] = (t[motif(r)] || 0) + duree(r); }
   const nomMois = new Date(a, mo - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-  const lignes = [[`Absences – ${nomMois}`], [], ['Salarié', ...libelles, 'Total (jours)']];
+  const lignes = [[`Absences – ${nomMois}`], [], ['Salarié', ...libelles, 'Total (jours)', ...(rh ? ['Retards (nombre)', 'Retards (minutes)'] : [])]];
   for (const o of d.ouvriers) {
-    const t = tab[o.id] || {}, total = Object.values(t).reduce((x, y) => x + y, 0);
-    lignes.push([o.nom, ...libelles.map(l => t[l] ? nb1(t[l]) : ''), total ? nb1(total) : '']);
+    const t = tab[o.id] || {}, total = Object.values(t).reduce((x, y) => x + y, 0), r = ret.filter(x => x.ouvrier_id === o.id);
+    lignes.push([o.nom, ...libelles.map(l => t[l] ? nb1(t[l]) : ''), total ? nb1(total) : '',
+      ...(rh ? [r.length || '', r.reduce((x, y) => x + y.minutes, 0) || ''].map(String) : [])]);
   }
   lignes.push([], ['Détail'], ['Salarié', 'Date', 'Période', 'Motif']);
   const rang = oid => d.ouvriers.findIndex(o => o.id === oid);
   for (const r of abs.sort((x, y) => rang(x.ouvrier_id) - rang(y.ouvrier_id) || (x.jour < y.jour ? -1 : 1)))
     lignes.push([nomO(r.ouvrier_id), fr(r.jour), PERIODES[r.periode], motif(r)]);
+  if (ret.length) {
+    lignes.push([], ['Retards'], ['Salarié', 'Date', 'Minutes']);
+    for (const r of ret.sort((x, y) => rang(x.ouvrier_id) - rang(y.ouvrier_id) || (x.jour < y.jour ? -1 : 1))) lignes.push([nomO(r.ouvrier_id), fr(r.jour), String(r.minutes)]);
+  }
   const csv = '﻿' + lignes.map(l => l.map(c => /[;"\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c).join(';')).join('\r\n');
   telecharger(csv, `absences-${m}.csv`, 'text/csv');
 }
@@ -813,14 +840,14 @@ function fichierPlanning(t) {
   const f = { ouvriers: [...t.ouvriers].sort(ordre).map(({ id, nom, fonction }) => ({ id, nom, fonction })),
     affaires: [...t.affaires].sort(parDate).map(a => ({ id: a.id, nom: a.nom, couleur: a.couleur, cloturee: a.cloturee,
       actions: t.actions.filter(ac => ac.affaire_id === a.id).sort(parDate).map(({ id, nom }) => ({ id, nom })) })),
-    affect: {}, absences: t.absences, motifs: t.absences_motifs, notes: t.notes,
+    affect: {}, absences: t.absences, motifs: t.absences_motifs, notes: t.notes, retards: t.retards || [],
     fonctionPdf: !!t.reglages.find(r => r.cle === 'fonctionPdf')?.valeur };
   for (const r of t.affectations) (f.affect[r.ouvrier_id + '|' + r.jour] = f.affect[r.ouvrier_id + '|' + r.jour] || []).push(r.action_id);
   return JSON.stringify(f, null, 1);
 }
 async function exporter() {
   const t = { ouvriers: rows.ouvriers, affaires: rows.affaires, actions: rows.actions, reglages: rows.reglages, absences_motifs: [] };
-  try { [t.affectations, t.absences, t.absences_motifs, t.notes] = await Promise.all([toutes('affectations'), toutes('absences'), rh ? toutes('absences_motifs') : [], toutes('notes')]); }
+  try { [t.affectations, t.absences, t.absences_motifs, t.notes, t.retards] = await Promise.all([toutes('affectations'), toutes('absences'), rh ? toutes('absences_motifs') : [], toutes('notes'), rh ? toutes('retards') : []]); }
   catch (e) { return alert('Lecture impossible : ' + e.message); }
   telecharger(fichierPlanning(t), `planning-ouvriers-${ymd(new Date())}.json`, 'application/json');
 }
@@ -864,7 +891,7 @@ async function importer(fichier) {
   const lots = [['ouvriers', ouv], ['affaires', affs], ['actions', acts],
     ['affectations', affect.filter(r => idsO.has(r.ouvrier_id) && idsA.has(r.action_id))], // ignore les restes d'actions supprimées
     ['absences', absOk], ['absences_motifs', motifs.filter(r => clesAbs.has(cle(r)))],
-    ['notes', (n.notes || []).filter(r => idsO.has(r.ouvrier_id))], ['reglages', [{ cle: 'fonctionPdf', valeur: !!n.fonctionPdf }]]];
+    ['notes', (n.notes || []).filter(r => idsO.has(r.ouvrier_id))], ['retards', (n.retards || []).filter(r => idsO.has(r.ouvrier_id))], ['reglages', [{ cle: 'fonctionPdf', valeur: !!n.fonctionPdf }]]];
   try {
     // Supprimer ouvriers et affaires efface aussi actions, affectations, absences et notes (cascade)
     for (const t of ['ouvriers', 'affaires']) { const r = await sb.from(t).delete().neq('id', ''); if (r.error) throw r.error; }
@@ -921,6 +948,7 @@ function rendu() {
   $('perOuv').value = perOuv;
   $('boxAbs').classList.toggle('actif', sel?.type === 'absence');
   $('btnNote').classList.toggle('actif', sel?.type === 'note');
+  $('btnRetard').classList.toggle('actif', sel?.type === 'retard');
   $('btnDepl').classList.toggle('actif', sel?.type === 'deplacer');
 
   // Recherche sans tenir compte des majuscules ni des accents
@@ -942,6 +970,7 @@ function rendu() {
   $('btnCopier').hidden = vue === 'affaires';
   $('hint').textContent = vue === 'affaires' ? 'Jours-homme planifiés par affaire, toutes dates confondues (une journée partagée entre deux actions compte ½ pour chacune).'
     : sel?.type === 'note' ? 'Mode note : cliquez sur une case pour écrire ou modifier sa note (vide = supprimer). Recliquez sur « 📝 Note » pour sortir.'
+    : sel?.type === 'retard' ? 'Mode retard : cliquez sur une case pour saisir le retard en minutes (vide = supprimer). Visible des RH seulement. Recliquez sur « ⏱ Retard » pour sortir.'
     : sel?.type === 'deplacer' ? (sel.src ? `Déplacer : ${nomA(sel.src.aid)} (${nomO(sel.src.oid)}, ${fr(sel.src.jour)}) → touchez la case d'arrivée.` : "Mode déplacer : touchez l'affaire à déplacer, puis la case où la mettre. Recliquez sur « ✥ Déplacer » pour sortir.")
     : (sel ? `Sélection : ${libelleSel()}. Clic = placer / retirer · Maj+clic = remplir jusqu'à la case cliquée avant · ` : 'Sélectionnez une action ou une absence à gauche, puis cliquez sur les jours · ')
       + 'clic droit = note · orange = personne de libre · ⚠ = planifié pendant une absence';
@@ -974,12 +1003,13 @@ function rendreGrille() {
         return `<div class="tag ${journee ? 'conflit' : ''} ${prise ? 'prise' : ''}" draggable="true" title="${esc(t.a.nom + ' – ' + t.ac.nom + '\n' + (journee ? '⚠ Planifié pendant une absence\n' : '') + par(r))}Cliquer pour retirer · glisser pour déplacer (Ctrl = copier)" style="background:${t.a.cloturee ? GRIS_CLOTURE : t.a.couleur}"
           ondragstart="event.dataTransfer.setData('text/plain','${o.id}|${jour}|${t.ac.id}')"
           onclick="event.stopPropagation();retirer('${o.id}','${jour}','${t.ac.id}')">${esc(compact ? court(t.a.nom) : t.a.nom)}<small>${esc(t.ac.nom)}</small></div>`; }).join('');
+      const ret = d.retards[k] ? `<div class="retard" title="Retard (RH)${d.retards[k].maj_par ? ' – saisi par ' + esc(d.retards[k].maj_par) : ''}">⏱ ${d.retards[k].minutes} min</div>` : '';
       const note = d.notes[k] ? `<div class="note" title="${esc(d.notes[k].texte)}">📝${compact ? '' : ' ' + esc(d.notes[k].texte)}</div>` : '';
       const fe = ferie(jour), trou = x.i < 5 && !tags && !abs.length && !fe;
       return `<td class="cell ${x.i > 4 ? 'we sam' : ''} ${x.deb ? 'debSem' : ''} ${trou ? 'trou' : ''} ${fe ? 'ferie' : ''}" onclick="clicCase(event,'${o.id}','${jour}')"
         oncontextmenu="editerNote(event,'${o.id}','${jour}')"
         ondragover="event.preventDefault();this.classList.add('survol')" ondragleave="this.classList.remove('survol')"
-        ondrop="event.preventDefault();deposer(event,'${o.id}','${jour}')">${fe && !tags && !abs.length ? '<div class="ferie-lib">Férié</div>' : ''}${tAbs}${tags}${note}</td>`;
+        ondrop="event.preventDefault();deposer(event,'${o.id}','${jour}')">${fe && !tags && !abs.length ? '<div class="ferie-lib">Férié</div>' : ''}${ret}${tAbs}${tags}${note}</td>`;
     }).join('')}</tr>`).join('');
 }
 </script>
