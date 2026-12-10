@@ -348,6 +348,7 @@ async function toutes(t, filtre = q => q) {
   }
 }
 // Construit d à partir des lignes, puis réaffiche
+const ordreCase = (a, b) => (a.maj_le < b.maj_le ? -1 : a.maj_le > b.maj_le ? 1 : a.action_id < b.action_id ? -1 : 1);
 const parDate = (a, b) => (a.cree_le < b.cree_le ? -1 : a.cree_le > b.cree_le ? 1 : a.id < b.id ? -1 : 1);
 // Ordre alphabétique par nom de famille (« Prénom Nom » : tout ce qui suit le premier mot), pour les comptes « tri_alpha »
 const nomFamille = n => n.trim().split(/\s+/).slice(1).join(' ') || n;
@@ -361,9 +362,11 @@ function construire() {
   };
   for (const r of rows.affectations) {
     const k = r.ouvrier_id + '|' + r.jour;
-    (d.affect[k] = d.affect[k] || []).push(r.action_id);
+    (d.affect[k] = d.affect[k] || Object.assign([], { k: k + '|' })).push(r.action_id);
     d.qui[k + '|' + r.action_id] = r;
   }
+  // Dans une case, les chantiers dans l'ordre où ils ont été placés (le 1er en haut) ; « réordonner » réécrit ces heures
+  for (const l of Object.values(d.affect)) l.length > 1 && l.sort((a, b) => ordreCase(d.qui[l.k + a], d.qui[l.k + b]));
   for (const r of rows.absences) (d.abs[r.ouvrier_id + '|' + r.jour] = d.abs[r.ouvrier_id + '|' + r.jour] || []).push(r);
   for (const l of Object.values(d.abs)) l.sort((a, b) => ORDRE_P[a.periode] - ORDRE_P[b.periode]);
   for (const r of rows.notes) d.notes[r.ouvrier_id + '|' + r.jour] = r;
@@ -430,7 +433,7 @@ function annuler() {
   if (h) modifier(h.ch.slice().reverse().map(c => ({ t: c.t, avant: c.apres, apres: c.avant && majPar(c) })), 'Annulation : ' + h.quoi, false);
 }
 // Une ligne remise par « Annuler » est marquée comme modifiée par moi
-const majPar = c => 'maj_par' in c.avant ? { ...c.avant, maj_par: moi, maj_le: maintenant() } : c.avant;
+const majPar = c => !('maj_par' in c.avant) ? c.avant : c.t === 'affectations' ? { ...c.avant, maj_par: moi } : { ...c.avant, maj_par: moi, maj_le: maintenant() };
 const maj = (t, ident, champs) => { const avant = ligne(t, ident); return { t, avant, apres: { ...avant, ...champs } }; };
 const affectation = (oid, jour, aid) => ({ ouvrier_id: oid, jour, action_id: aid, maj_par: moi, maj_le: maintenant() });
 // Avant de supprimer un ouvrier ou une action : leurs lignes datées (toutes semaines), pour pouvoir annuler
@@ -566,6 +569,22 @@ function remplirRectangle(a, b) {
   modifier(ch, `${libelleSel()} placé du ${fr(jours[0])} au ${fr(jours[jours.length - 1])} sur ${io[1] - io[0] + 1} ouvrier(s)`);
 }
 // Glisser-déposer d'une action d'une case à une autre : déplace, ou copie si Ctrl est enfoncé
+// Met le chantier « aid » juste au-dessus de « avantAid » dans la même case
+function reordonner(oid, jour, aid, avantAid) {
+  const l = (d.affect[oid + '|' + jour] || []).filter(a => a !== aid);
+  const i = l.indexOf(avantAid);
+  if (i < 0 || aid === avantAid) return rendu();
+  l.splice(i, 0, aid);
+  const t0 = Date.now() - l.length;
+  modifier(l.map((a, n) => { const avant = placee(oid, jour, a); return { t: 'affectations', avant, apres: { ...avant, maj_par: moi, maj_le: new Date(t0 + n).toISOString() } }; }),
+    `Ordre des chantiers : ${nomO(oid)} le ${fr(jour)} (${nomA(aid)} remonté)`);
+}
+// Dépôt sur un chantier : même case = réordonner, autre case = déplacer comme d'habitude
+function deposerSur(ev, oid, jour, cible) {
+  const [srcO, srcJ, aid] = ev.dataTransfer.getData('text/plain').split('|');
+  if (srcO === oid && srcJ === jour) return reordonner(oid, jour, aid, cible);
+  deposer(ev, oid, jour);
+}
 function deposer(ev, oid, jour) {
   const [srcO, srcJ, aid] = ev.dataTransfer.getData('text/plain').split('|');
   if (!aid || (srcO === oid && srcJ === jour)) return rendu();
@@ -578,7 +597,12 @@ function deposer(ev, oid, jour) {
 function retirer(oid, jour, aid) {
   if (sel?.type === 'note') return editerNote({ preventDefault() {} }, oid, jour);
   if (sel?.type === 'retard') return editerRetard(oid, jour);
-  if (sel?.type === 'deplacer') { sel.src = { oid, jour, aid }; return rendu(); } // affaire prise, en attente de la case d'arrivée
+  if (sel?.type === 'deplacer') {
+    const s = sel.src; sel.src = null;
+    if (s && s.oid === oid && s.jour === jour && s.aid !== aid) return reordonner(oid, jour, s.aid, aid); // même case : le met au-dessus
+    if (!s || s.aid !== aid || s.oid !== oid || s.jour !== jour) sel.src = { oid, jour, aid };
+    return rendu();
+  } // affaire prise, en attente de la case d'arrivée
   const r = placee(oid, jour, aid); if (r) modifier([{ t: 'affectations', avant: r }], `${nomA(aid)} retiré de ${nomO(oid)} le ${fr(jour)}`); }
 function retirerAbsence(oid, jour, p) {
   if (sel?.type === 'note') return editerNote({ preventDefault() {} }, oid, jour);
@@ -688,11 +712,11 @@ async function copierSemainePrec() {
   let l;
   try { l = await toutes('affectations', q => q.gte('jour', ymd(deb)).lte('jour', ymd(plusJours(deb, 5)))); }
   catch (e) { return alert('Lecture impossible : ' + e.message); }
-  const ch = [];
-  for (const r of l) {
+  const ch = [], t0 = Date.now();
+  for (const r of l.sort(ordreCase)) { // dans l'ordre de placement, pour garder l'ordre des chantiers dans chaque case
     const t = trouverAction(r.action_id), jour = ymd(plusJours(new Date(r.jour + 'T12:00'), 7));
     if (!t || t.a.cloturee || !ligne('ouvriers', r.ouvrier_id) || placee(r.ouvrier_id, jour, r.action_id) || ferie(jour)) continue;
-    ch.push({ t: 'affectations', apres: affectation(r.ouvrier_id, jour, r.action_id) });
+    ch.push({ t: 'affectations', apres: { ...affectation(r.ouvrier_id, jour, r.action_id), maj_le: new Date(t0 + ch.length).toISOString() } });
   }
   if (!ch.length) return alert('Rien à copier : la semaine précédente est vide, ou déjà recopiée.');
   if (!confirm(`Recopier ${ch.length} jour(s) planifié(s) de la semaine ${numSem(deb)} sur la semaine ${numSem(lundi)} ?\n(Les absences ne sont pas recopiées. « Annuler » défait tout d'un coup.)`)) return;
@@ -1003,9 +1027,9 @@ function rendu() {
   $('hint').textContent = vue === 'affaires' ? 'Jours-homme planifiés par affaire, toutes dates confondues (une journée partagée entre deux actions compte ½ pour chacune).'
     : sel?.type === 'note' ? 'Mode note : cliquez sur une case pour écrire ou modifier sa note (vide = supprimer). Recliquez sur « 📝 Note » pour sortir.'
     : sel?.type === 'retard' ? 'Mode retard : cliquez sur une case pour saisir le retard en minutes (vide = supprimer). Visible des RH seulement. Recliquez sur « ⏱ Placer un retard » pour sortir.'
-    : sel?.type === 'deplacer' ? (sel.src ? `Déplacer : ${nomA(sel.src.aid)} (${nomO(sel.src.oid)}, ${fr(sel.src.jour)}) → touchez la case d'arrivée.` : "Mode déplacer : touchez l'affaire à déplacer, puis la case où la mettre. Recliquez sur « ✥ Déplacer » pour sortir.")
+    : sel?.type === 'deplacer' ? (sel.src ? `Déplacer : ${nomA(sel.src.aid)} (${nomO(sel.src.oid)}, ${fr(sel.src.jour)}) → touchez la case d'arrivée, ou un autre chantier de la même case pour le mettre au-dessus.` : "Mode déplacer : touchez l'affaire à déplacer, puis la case où la mettre. Recliquez sur « ✥ Déplacer » pour sortir.")
     : (sel ? `Sélection : ${libelleSel()}. Clic = placer / retirer · Maj+clic = remplir jusqu'à la case cliquée avant · ` : 'Sélectionnez une action ou une absence à gauche, puis cliquez sur les jours · ')
-      + 'clic droit = note · orange = personne de libre · ⚠ = planifié pendant une absence';
+      + 'clic droit = note · glisser un chantier sur un autre de la même case = le mettre au-dessus · orange = personne de libre · ⚠ = planifié pendant une absence';
 
   if (vue === 'affaires') { $('titreSem').textContent = 'Charge par affaire'; return; }
   rendreGrille();
@@ -1034,6 +1058,7 @@ function rendreGrille() {
         const prise = sel?.src && sel.src.oid === o.id && sel.src.jour === jour && sel.src.aid === t.ac.id;
         return `<div class="tag ${journee ? 'conflit' : ''} ${prise ? 'prise' : ''}" draggable="true" title="${esc(t.a.nom + ' – ' + t.ac.nom + '\n' + (journee ? '⚠ Planifié pendant une absence\n' : '') + par(r))}Cliquer pour retirer · glisser pour déplacer (Ctrl = copier)" style="background:${t.a.cloturee ? GRIS_CLOTURE : t.a.couleur}"
           ondragstart="event.dataTransfer.setData('text/plain','${o.id}|${jour}|${t.ac.id}')"
+          ondrop="event.preventDefault();event.stopPropagation();this.closest('td').classList.remove('survol');deposerSur(event,'${o.id}','${jour}','${t.ac.id}')"
           onclick="event.stopPropagation();retirer('${o.id}','${jour}','${t.ac.id}')">${esc(compact ? court(t.a.nom) : t.a.nom)}<small>${esc(t.ac.nom)}</small></div>`; }).join('');
       const ret = d.retards[k] ? `<div class="retard" style="cursor:pointer" title="Retard (RH)${d.retards[k].maj_par ? ' – saisi par ' + esc(d.retards[k].maj_par) : ''}
 Cliquer pour supprimer" onclick="event.stopPropagation();suppRetard('${o.id}','${jour}')">⏱ ${d.retards[k].minutes} min</div>` : '';
