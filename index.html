@@ -600,6 +600,14 @@ function editerRetard(oid, jour) {
     minutes ? `Retard ${nomO(oid)} le ${fr(jour)} : ${minutes} min` : `Retard supprimé : ${nomO(oid)} le ${fr(jour)}`);
 }
 
+// Clic sur le badge du retard : le supprime (en mode retard : le modifie)
+function suppRetard(oid, jour) {
+  if (sel?.type === 'retard') return editerRetard(oid, jour);
+  const r = d.retards[oid + '|' + jour];
+  if (r && confirm(`Supprimer le retard de ${r.minutes} min de ${nomO(oid)} le ${fr(jour)} ?`))
+    modifier([{ t: 'retards', avant: r }], `Retard supprimé : ${nomO(oid)} le ${fr(jour)}`);
+}
+
 // ---- Absences : période, récapitulatif ----
 async function poserPeriode() {
   choisirAbsence();
@@ -1007,7 +1015,8 @@ function rendreGrille() {
         return `<div class="tag ${journee ? 'conflit' : ''} ${prise ? 'prise' : ''}" draggable="true" title="${esc(t.a.nom + ' – ' + t.ac.nom + '\n' + (journee ? '⚠ Planifié pendant une absence\n' : '') + par(r))}Cliquer pour retirer · glisser pour déplacer (Ctrl = copier)" style="background:${t.a.cloturee ? GRIS_CLOTURE : t.a.couleur}"
           ondragstart="event.dataTransfer.setData('text/plain','${o.id}|${jour}|${t.ac.id}')"
           onclick="event.stopPropagation();retirer('${o.id}','${jour}','${t.ac.id}')">${esc(compact ? court(t.a.nom) : t.a.nom)}<small>${esc(t.ac.nom)}</small></div>`; }).join('');
-      const ret = d.retards[k] ? `<div class="retard" title="Retard (RH)${d.retards[k].maj_par ? ' – saisi par ' + esc(d.retards[k].maj_par) : ''}">⏱ ${d.retards[k].minutes} min</div>` : '';
+      const ret = d.retards[k] ? `<div class="retard" style="cursor:pointer" title="Retard (RH)${d.retards[k].maj_par ? ' – saisi par ' + esc(d.retards[k].maj_par) : ''}
+Cliquer pour supprimer" onclick="event.stopPropagation();suppRetard('${o.id}','${jour}')">⏱ ${d.retards[k].minutes} min</div>` : '';
       const note = d.notes[k] ? `<div class="note" title="${esc(d.notes[k].texte)}">📝${compact ? '' : ' ' + esc(d.notes[k].texte)}</div>` : '';
       const fe = ferie(jour), trou = x.i < 5 && !tags && !abs.length && !fe;
       return `<td class="cell ${x.i > 4 ? 'we sam' : ''} ${x.deb ? 'debSem' : ''} ${trou ? 'trou' : ''} ${fe ? 'ferie' : ''}" onclick="clicCase(event,'${o.id}','${jour}')"
