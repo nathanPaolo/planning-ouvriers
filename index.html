@@ -55,7 +55,7 @@
   td.cell:hover::after { color: #3a8ee6; background: #e3f0ff; font-weight: 600; }
   table.compact td.cell::after { min-height: 16px; line-height: 16px; }
   body.impr td.cell::after { display: none; }
-  .bar button.actif { outline: 2px solid #000; background: #ffd; }
+  .bar button.actif, #btnRetard.actif { outline: 2px solid #000; background: #ffd; }
   .tag.prise { outline: 3px dashed #000; }
   td.ferie { background: #ececec; }
   .ferie-lib { font-size: 12px; color: #666; font-style: italic; }
@@ -117,6 +117,11 @@
   <div id="listeOuv"></div>
   </details>
 
+  <div id="blocRetard" hidden>
+  <h2>Retards</h2>
+  <div class="row"><button id="btnRetard" style="flex:1" onclick="choisirMode('retard')" title="Puis cliquer sur une case pour saisir le retard en minutes (RH seulement)">⏱ Placer un retard en cliquant</button></div>
+  </div>
+
   <h2>Absences</h2>
   <div id="boxAbs">
     <div class="row"><select id="motifAbs" onchange="choisirAbsence()"></select>
@@ -164,7 +169,6 @@
     <label id="lblFonc"><input type="checkbox" id="fonctionPdf" onchange="changerReglage('fonctionPdf', this.checked)"> Fonctions sur le PDF (sans message)</label>
     <button id="btnCopier" onclick="copierSemainePrec()" title="Recopie les affaires de la semaine d'avant sur la semaine affichée (sans les absences)">Copier la semaine précédente</button>
     <button id="btnNote" onclick="choisirMode('note')" title="Puis toucher une case pour écrire sa note (adresse, heure, véhicule…)">📝 Note</button>
-    <button id="btnRetard" hidden onclick="choisirMode('retard')" title="Puis toucher une case pour saisir le retard en minutes (RH seulement)">⏱ Retard</button>
     <button id="btnDepl" onclick="choisirMode('deplacer')" title="Toucher une affaire placée, puis la case où la mettre (pratique sur tablette)">✥ Déplacer</button>
     <button id="btnAnnuler" onclick="annuler()" title="Ctrl+Z">↶ Annuler</button>
     <button onclick="ouvrirJournal()">Journal</button>
@@ -294,7 +298,7 @@ async function demarrer(session) {
   admin = !!data[0].admin; rh = admin || !!data[0].rh;
   $('moi').innerHTML = `Connecté : <b>${esc(moi)}</b>${admin ? ' (admin)' : rh ? ' (RH)' : ''} · <a href="#" onclick="changerMdp();return false">mot de passe</a> · <a href="#" onclick="seDeconnecter();return false">déconnexion</a>`;
   $('btnImport').hidden = $('blocSauv').hidden = $('ligneBible').hidden = !admin;
-  $('btnRetard').hidden = !rh;
+  $('blocRetard').hidden = !rh;
   $('motifAbs').innerHTML = [...MOTIFS_PUBLICS, ...(rh ? MOTIFS_CONFIDENTIELS : ['Absent'])].map(m => `<option>${m}</option>`).join('');
   $('moisRecap').value = ymd(new Date()).slice(0, 7);
   document.body.classList.remove('horsLigne');
@@ -970,7 +974,7 @@ function rendu() {
   $('btnCopier').hidden = vue === 'affaires';
   $('hint').textContent = vue === 'affaires' ? 'Jours-homme planifiés par affaire, toutes dates confondues (une journée partagée entre deux actions compte ½ pour chacune).'
     : sel?.type === 'note' ? 'Mode note : cliquez sur une case pour écrire ou modifier sa note (vide = supprimer). Recliquez sur « 📝 Note » pour sortir.'
-    : sel?.type === 'retard' ? 'Mode retard : cliquez sur une case pour saisir le retard en minutes (vide = supprimer). Visible des RH seulement. Recliquez sur « ⏱ Retard » pour sortir.'
+    : sel?.type === 'retard' ? 'Mode retard : cliquez sur une case pour saisir le retard en minutes (vide = supprimer). Visible des RH seulement. Recliquez sur « ⏱ Placer un retard » pour sortir.'
     : sel?.type === 'deplacer' ? (sel.src ? `Déplacer : ${nomA(sel.src.aid)} (${nomO(sel.src.oid)}, ${fr(sel.src.jour)}) → touchez la case d'arrivée.` : "Mode déplacer : touchez l'affaire à déplacer, puis la case où la mettre. Recliquez sur « ✥ Déplacer » pour sortir.")
     : (sel ? `Sélection : ${libelleSel()}. Clic = placer / retirer · Maj+clic = remplir jusqu'à la case cliquée avant · ` : 'Sélectionnez une action ou une absence à gauche, puis cliquez sur les jours · ')
       + 'clic droit = note · orange = personne de libre · ⚠ = planifié pendant une absence';
