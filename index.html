@@ -126,6 +126,7 @@
   <div id="boxAbs">
     <div class="row"><select id="motifAbs" onchange="choisirAbsence()"></select>
       <select id="periodeAbs" onchange="choisirAbsence()"><option value="J">Journée</option><option value="M">Matin</option><option value="A">Après-midi</option></select></div>
+    <div class="row" id="ligneMotifLibre" hidden><input id="motifLibre" style="flex:1" placeholder="Précisez le motif (ex. : rendez-vous administratif)" oninput="choisirAbsence()"></div>
     <div class="row"><button style="flex:1" onclick="choisirAbsence()">Placer cette absence en cliquant</button></div>
     <details><summary>Poser sur une période</summary>
       <div class="row"><select id="perOuv"></select></div>
@@ -199,6 +200,9 @@ const JOURS = ['Lun','Mar','Mer','Jeu','Ven','Sam'];
 // Motifs visibles de tous / motifs confidentiels (données de santé : RH et admin seulement, affichés « Absent » aux autres et sur le PDF)
 const MOTIFS_PUBLICS = ['Congés', 'RTT', 'Formation', 'Férié', 'Fermeture société'];
 const MOTIFS_CONFIDENTIELS = ['Maladie', 'Mi-temps thérapeutique', 'Accident du travail', 'Événement familial', 'Absence non autorisée', 'Autre absence'];
+// « Autre absence » peut porter un motif écrit à la main : « Autre absence : rendez-vous administratif »
+const motifBase = m => m.startsWith('Autre absence') ? 'Autre absence' : m;
+const estConf = m => MOTIFS_CONFIDENTIELS.includes(motifBase(m));
 const COUL_ABS = { 'Congés': '#ff9a9a', 'RTT': '#ffb37a', 'Formation': '#9fd3ff', 'Férié': '#d6d6d6', 'Fermeture société': '#c3b5e8', 'Absent': '#ff7070' };
 const PERIODES = { J: 'Journée', M: 'Matin', A: 'Après-midi' };
 const ORDRE_P = { J: 0, M: 1, A: 2 };
@@ -509,10 +513,14 @@ function renommer(t, ident) {
 // ---- Sélection et clics dans la grille ----
 function choisirAction(aid) { sel = { type: 'action', id: aid }; rendu(); }
 function choisirMode(type) { sel = sel?.type === type ? null : { type }; rendu(); }
-function choisirAbsence() { sel = { type: 'absence', motif: $('motifAbs').value, periode: $('periodeAbs').value }; rendu(); }
+function choisirAbsence() {
+  const m = $('motifAbs').value, libre = $('motifLibre').value.trim(), autre = m === 'Autre absence';
+  $('ligneMotifLibre').hidden = !autre;
+  sel = { type: 'absence', motif: autre && libre ? `${m} : ${libre}` : m, periode: $('periodeAbs').value }; rendu();
+}
 // Changements pour poser une absence (motif confidentiel : « Absent » + motif dans la table réservée aux RH)
 function chAbsence(oid, jour, motif, p) {
-  const conf = MOTIFS_CONFIDENTIELS.includes(motif);
+  const conf = estConf(motif);
   const avant = absence(oid, jour, p), mAvant = avant && motifDe(avant);
   const ch = [{ t: 'absences', avant, apres: { ouvrier_id: oid, jour, periode: p, libelle: conf ? 'Absent' : motif, maj_par: moi, maj_le: maintenant() } }];
   if (conf) ch.push({ t: 'absences_motifs', avant: mAvant, apres: { ouvrier_id: oid, jour, periode: p, motif } });
@@ -520,7 +528,7 @@ function chAbsence(oid, jour, motif, p) {
   return ch;
 }
 const chRetraitAbsence = r => { const m = motifDe(r); return [...(m ? [{ t: 'absences_motifs', avant: m }] : []), { t: 'absences', avant: r }]; };
-const libelleSel = () => sel.type === 'action' ? nomA(sel.id) : sel.type === 'note' ? 'Note' : sel.type === 'deplacer' ? 'Déplacer' : texteAbs(MOTIFS_CONFIDENTIELS.includes(sel.motif) ? 'Absent' : sel.motif, sel.periode);
+const libelleSel = () => sel.type === 'action' ? nomA(sel.id) : sel.type === 'note' ? 'Note' : sel.type === 'deplacer' ? 'Déplacer' : texteAbs(estConf(sel.motif) ? (rh ? sel.motif : 'Absent') : sel.motif, sel.periode);
 // Ce qu'il faut pour que la sélection soit sur cette case ([] si elle y est déjà)
 function chPoser(oid, jour) {
   if (sel.type === 'action') return placee(oid, jour, sel.id) ? [] : [{ t: 'affectations', apres: affectation(oid, jour, sel.id) }];
@@ -647,9 +655,9 @@ async function recapAbsences() {
   } catch (e) { return alert('Lecture impossible : ' + e.message); }
   const motif = r => mot.find(x => x.ouvrier_id === r.ouvrier_id && x.jour === r.jour && x.periode === r.periode)?.motif || r.libelle;
   const duree = r => r.periode === 'J' ? 1 : 0.5;
-  const libelles = [...new Set(abs.map(motif))].sort();
+  const libelles = [...new Set(abs.map(r => motifBase(motif(r))))].sort();
   const tab = {};
-  for (const r of abs) { const t = tab[r.ouvrier_id] = tab[r.ouvrier_id] || {}; t[motif(r)] = (t[motif(r)] || 0) + duree(r); }
+  for (const r of abs) { const t = tab[r.ouvrier_id] = tab[r.ouvrier_id] || {}, b = motifBase(motif(r)); t[b] = (t[b] || 0) + duree(r); }
   const nomMois = new Date(a, mo - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
   const lignes = [[`Absences – ${nomMois}`], [], ['Salarié', ...libelles, 'Total (jours)', ...(rh ? ['Retards (nombre)', 'Retards (minutes)'] : [])]];
   for (const o of d.ouvriers) {
