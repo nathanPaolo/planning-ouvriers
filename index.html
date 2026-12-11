@@ -10,6 +10,7 @@
   aside { width: 300px; border-right: 1px solid #ccc; padding: 12px; overflow: auto; background: #f6f6f6; }
   main { flex: 1; padding: 12px; overflow: auto; }
   h2 { font-size: 15px; margin: 16px 0 6px; }
+  [hidden] { display: none !important; }
   .row { display: flex; gap: 4px; margin-bottom: 4px; align-items: center; }
   .row input, .row select { flex: 1; min-width: 0; }
   details { margin: 4px 0; font-size: 14px; }
@@ -125,7 +126,7 @@
   <h2>Absences</h2>
   <div id="boxAbs">
     <div class="row"><select id="motifAbs" onchange="choisirAbsence()"></select>
-      <select id="periodeAbs" onchange="choisirAbsence()"><option value="J">Journée</option><option value="M">Matin</option><option value="A">Après-midi</option></select></div>
+      <select id="periodeAbs" onchange="choisirAbsence()"><option value="J">Journée</option><option value="M">Matin</option><option value="A">Après-midi</option><option value="H">Heures</option></select></div>
     <div class="row" id="ligneMotifLibre" hidden><input id="motifLibre" style="flex:1" placeholder="Précisez le motif (ex. : rendez-vous administratif)" oninput="choisirAbsence()"></div>
     <div class="row"><button style="flex:1" onclick="choisirAbsence()">Placer cette absence en cliquant</button></div>
     <details><summary>Poser sur une période</summary>
@@ -178,6 +179,13 @@
   <table id="grille"></table>
   <p id="piedPdf">Planning théorique : battez-le si vous pouvez 😉 En cas d'avance ou de retard, merci de prévenir le bureau rapidement.</p>
 </main>
+<dialog id="dlgHeure">
+  <form method="dialog">
+    <b>Absence en heures</b>
+    <div class="row" style="margin-top:8px">de <input type="time" id="hDe" value="08:00" required> à <input type="time" id="hA" value="10:00" required></div>
+    <div class="row"><button value="ok" style="flex:1">Valider</button><button value="non" formnovalidate>Annuler</button></div>
+  </form>
+</dialog>
 <dialog id="dlgBible">
   <div class="row"><b style="flex:1">Lecture de la bible</b><button onclick="dlgBible.close()">Fermer</button></div>
   <div id="contenuBible" style="font-size:14px"></div>
@@ -198,14 +206,18 @@ const COULEURS = ['#ffd59e','#b5e3ff','#c8f0c0','#f7c4d8','#e0cdfa','#fff3a0','#
 const GRIS_CLOTURE = '#e3e3e3'; // couleur unique des affaires clôturées
 const JOURS = ['Lun','Mar','Mer','Jeu','Ven','Sam'];
 // Motifs visibles de tous / motifs confidentiels (données de santé : RH et admin seulement, affichés « Absent » aux autres et sur le PDF)
-const MOTIFS_PUBLICS = ['Congés', 'RTT', 'Formation', 'Férié', 'Fermeture société'];
-const MOTIFS_CONFIDENTIELS = ['Maladie', 'Mi-temps thérapeutique', 'Accident du travail', 'Visite médicale', 'Événement familial', 'Absence non autorisée', 'Autre absence'];
+const MOTIFS_PUBLICS = ['Congés', 'RTT', 'Formation', 'Visite médicale', 'Férié', 'Fermeture société'];
+const MOTIFS_CONFIDENTIELS = ['Maladie', 'Mi-temps thérapeutique', 'Accident du travail', 'Événement familial', 'Absence non autorisée', 'Autre absence'];
 // « Autre absence » peut porter un motif écrit à la main : « Autre absence : rendez-vous administratif »
 const motifBase = m => m.startsWith('Autre absence') ? 'Autre absence' : m;
 const estConf = m => MOTIFS_CONFIDENTIELS.includes(motifBase(m));
-const COUL_ABS = { 'Congés': '#ff9a9a', 'RTT': '#ffb37a', 'Formation': '#9fd3ff', 'Férié': '#d6d6d6', 'Fermeture société': '#c3b5e8', 'Absent': '#ff7070' };
-const PERIODES = { J: 'Journée', M: 'Matin', A: 'Après-midi' };
-const ORDRE_P = { J: 0, M: 1, A: 2 };
+const COUL_ABS = { 'Congés': '#ff9a9a', 'RTT': '#ffb37a', 'Formation': '#9fd3ff', 'Visite médicale': '#9ee6c4', 'Férié': '#d6d6d6', 'Fermeture société': '#c3b5e8', 'Absent': '#ff7070' };
+const PERIODES = { J: 'Journée', M: 'Matin', A: 'Après-midi', H: 'Heures' };
+const ORDRE_P = { J: 0, M: 1, A: 2, H: 3 };
+// Absence en heures : horaire « 08:00-10:30 » → « 8h – 10h30 », et sa durée en heures
+const hFr = t => { const [h, m] = t.split(':'); return +h + 'h' + (m === '00' ? '' : m); };
+const horaireFr = hor => hor ? hor.split('-').map(hFr).join(' – ') : '';
+const dureeH = hor => { if (!hor) return 0; const [a, b] = hor.split('-').map(t => t.split(':').reduce((h, m) => +h * 60 + +m)); return Math.max(0, b - a) / 60; };
 // Clé primaire de chaque table, pour retrouver une ligne
 const CLES = { ouvriers: ['id'], affaires: ['id'], actions: ['id'], affectations: ['ouvrier_id', 'jour', 'action_id'],
   absences: ['ouvrier_id', 'jour', 'periode'], absences_motifs: ['ouvrier_id', 'jour', 'periode'], notes: ['ouvrier_id', 'jour'], retards: ['ouvrier_id', 'jour'], reglages: ['cle'] };
@@ -399,6 +411,20 @@ const libelleAbs = r => (!impression && motifDe(r)?.motif) || r.libelle;
 const court = nom => nom.split(/\s+-\s*/)[0].slice(0, 12);
 const texteAbs = (libelle, p) => `« ${libelle} »${p !== 'J' ? ' (' + PERIODES[p].toLowerCase() + ')' : ''}`;
 
+// Demande l'horaire d'une absence en heures (fenêtre) ; false si annulé
+function demanderHoraire() {
+  const dlg = $('dlgHeure');
+  return new Promise(ok => {
+    dlg.onclose = () => {
+      if (dlg.returnValue !== 'ok') return ok(false);
+      if ($('hA').value <= $('hDe').value) { alert("L'heure de fin doit être après l'heure de début."); return ok(false); }
+      sel.horaire = $('hDe').value + '-' + $('hA').value; ok(true);
+    };
+    dlg.returnValue = ''; dlg.showModal();
+  });
+}
+const heuresSel = () => sel?.type === 'absence' && sel.periode === 'H';
+
 // ---- Écriture ----
 // Une modification = liste de changements de lignes { t: table, avant: ligne|undefined, apres: ligne|undefined } + une phrase pour le journal.
 // On l'affiche tout de suite, puis on l'envoie ; « Annuler » rejoue la liste à l'envers (avant <-> après).
@@ -522,21 +548,21 @@ function choisirAbsence() {
   sel = { type: 'absence', motif: autre && libre ? `${m} : ${libre}` : m, periode: $('periodeAbs').value }; rendu();
 }
 // Changements pour poser une absence (motif confidentiel : « Absent » + motif dans la table réservée aux RH)
-function chAbsence(oid, jour, motif, p) {
+function chAbsence(oid, jour, motif, p, horaire) {
   const conf = estConf(motif);
   const avant = absence(oid, jour, p), mAvant = avant && motifDe(avant);
-  const ch = [{ t: 'absences', avant, apres: { ouvrier_id: oid, jour, periode: p, libelle: conf ? 'Absent' : motif, maj_par: moi, maj_le: maintenant() } }];
+  const ch = [{ t: 'absences', avant, apres: { ouvrier_id: oid, jour, periode: p, libelle: conf ? 'Absent' : motif, ...(p === 'H' ? { horaire } : {}), maj_par: moi, maj_le: maintenant() } }];
   if (conf) ch.push({ t: 'absences_motifs', avant: mAvant, apres: { ouvrier_id: oid, jour, periode: p, motif } });
   else if (mAvant) ch.push({ t: 'absences_motifs', avant: mAvant });
   return ch;
 }
 const chRetraitAbsence = r => { const m = motifDe(r); return [...(m ? [{ t: 'absences_motifs', avant: m }] : []), { t: 'absences', avant: r }]; };
-const libelleSel = () => sel.type === 'action' ? nomA(sel.id) : sel.type === 'note' ? 'Note' : sel.type === 'deplacer' ? 'Déplacer' : texteAbs(estConf(sel.motif) ? (rh ? sel.motif : 'Absent') : sel.motif, sel.periode);
+const libelleSel = () => sel.type === 'action' ? nomA(sel.id) : sel.type === 'note' ? 'Note' : sel.type === 'deplacer' ? 'Déplacer' : texteAbs(estConf(sel.motif) ? (rh ? sel.motif : 'Absent') : sel.motif, sel.periode) + (heuresSel() && sel.horaire ? ' ' + horaireFr(sel.horaire) : '');
 // Ce qu'il faut pour que la sélection soit sur cette case ([] si elle y est déjà)
 function chPoser(oid, jour) {
   if (sel.type === 'action') return placee(oid, jour, sel.id) ? [] : [{ t: 'affectations', apres: affectation(oid, jour, sel.id) }];
   const r = absence(oid, jour, sel.periode);
-  return r && (motifDe(r)?.motif || r.libelle) === sel.motif ? [] : chAbsence(oid, jour, sel.motif, sel.periode);
+  return r && (motifDe(r)?.motif || r.libelle) === sel.motif && (sel.periode !== 'H' || r.horaire === sel.horaire) ? [] : chAbsence(oid, jour, sel.motif, sel.periode, sel.horaire);
 }
 // Clic : pose la sélection, ou la retire si elle y est déjà. Maj+clic : remplit le rectangle depuis la case cliquée avant.
 function clicCase(ev, oid, jour) {
@@ -549,10 +575,17 @@ function clicCase(ev, oid, jour) {
     sel.src = null;
     return deposer({ dataTransfer: { getData: () => `${o}|${j}|${aid}` }, ctrlKey: false }, oid, jour);
   }
+  // Absence en heures : la fenêtre s'ouvre d'abord (pré-remplie si la case en a déjà une) ; pour la retirer, cliquer dessus
+  if (heuresSel() && !ev.heureOk) {
+    const h = absence(oid, jour, 'H')?.horaire;
+    if (h) [$('hDe').value, $('hA').value] = h.split('-');
+    return demanderHoraire().then(ok => ok && clicCase({ shiftKey: ev.shiftKey, heureOk: true }, oid, jour));
+  }
   if (ev.shiftKey && dernierClic) return remplirRectangle(dernierClic, { oid, jour });
   dernierClic = { oid, jour };
   const ch = chPoser(oid, jour);
   if (ch.length) return modifier(ch, `${libelleSel()} placé sur ${nomO(oid)} le ${fr(jour)}`);
+  if (heuresSel()) return; // même horaire : rien à changer
   // déjà présente : on la retire
   if (sel.type === 'action') modifier([{ t: 'affectations', avant: placee(oid, jour, sel.id) }], `${nomA(sel.id)} retiré de ${nomO(oid)} le ${fr(jour)}`);
   else retirerAbsence(oid, jour, sel.periode);
@@ -650,6 +683,7 @@ async function poserPeriode() {
   const ids = oid === 'ALL' ? d.ouvriers.map(o => o.id) : [oid]; // ALL : tous les ouvriers d'un coup
   if (!oid || !du || !au || au < du) return alert('Choisissez un ouvrier et des dates (du … au …).');
   if ((new Date(au) - new Date(du)) / 864e5 > 366) return alert('Période trop longue (1 an maximum).');
+  if (heuresSel() && !(await demanderHoraire())) return; // même horaire chaque jour de la période
   // Absences déjà posées sur la période (même hors semaine affichée), pour les remplacer proprement et pouvoir annuler
   try {
     const f = q => q.in('ouvrier_id', ids).gte('jour', du).lte('jour', au);
@@ -679,20 +713,23 @@ async function recapAbsences() {
   } catch (e) { return alert('Lecture impossible : ' + e.message); }
   const motif = r => mot.find(x => x.ouvrier_id === r.ouvrier_id && x.jour === r.jour && x.periode === r.periode)?.motif || r.libelle;
   const duree = r => r.periode === 'J' ? 1 : 0.5;
-  const libelles = [...new Set(abs.map(r => motifBase(motif(r))))].sort();
+  // Colonnes par motif en jours ; les absences en heures sont comptées à part, en heures
+  const absJ = abs.filter(r => r.periode !== 'H'), heures = {};
+  for (const r of abs) if (r.periode === 'H') heures[r.ouvrier_id] = (heures[r.ouvrier_id] || 0) + dureeH(r.horaire);
+  const libelles = [...new Set(absJ.map(r => motifBase(motif(r))))].sort();
   const tab = {};
-  for (const r of abs) { const t = tab[r.ouvrier_id] = tab[r.ouvrier_id] || {}, b = motifBase(motif(r)); t[b] = (t[b] || 0) + duree(r); }
+  for (const r of absJ) { const t = tab[r.ouvrier_id] = tab[r.ouvrier_id] || {}, b = motifBase(motif(r)); t[b] = (t[b] || 0) + duree(r); }
   const nomMois = new Date(a, mo - 1, 1).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
-  const lignes = [[`Absences – ${nomMois}`], [], ['Salarié', ...libelles, 'Total (jours)', ...(rh ? ['Retards (nombre)', 'Retards (minutes)'] : [])]];
+  const lignes = [[`Absences – ${nomMois}`], [], ['Salarié', ...libelles, 'Total (jours)', 'Absences en heures (h)', ...(rh ? ['Retards (nombre)', 'Retards (minutes)'] : [])]];
   for (const o of d.ouvriers) {
     const t = tab[o.id] || {}, total = Object.values(t).reduce((x, y) => x + y, 0), r = ret.filter(x => x.ouvrier_id === o.id);
-    lignes.push([o.nom, ...libelles.map(l => t[l] ? nb1(t[l]) : ''), total ? nb1(total) : '',
+    lignes.push([o.nom, ...libelles.map(l => t[l] ? nb1(t[l]) : ''), total ? nb1(total) : '', heures[o.id] ? nb1(heures[o.id]) : '',
       ...(rh ? [r.length || '', r.reduce((x, y) => x + y.minutes, 0) || ''].map(String) : [])]);
   }
   lignes.push([], ['Détail'], ['Salarié', 'Date', 'Période', 'Motif']);
   const rang = oid => d.ouvriers.findIndex(o => o.id === oid);
   for (const r of abs.sort((x, y) => rang(x.ouvrier_id) - rang(y.ouvrier_id) || (x.jour < y.jour ? -1 : 1)))
-    lignes.push([nomO(r.ouvrier_id), fr(r.jour), PERIODES[r.periode], motif(r)]);
+    lignes.push([nomO(r.ouvrier_id), fr(r.jour), r.periode === 'H' ? `${horaireFr(r.horaire)} (${nb1(dureeH(r.horaire))} h)` : PERIODES[r.periode], motif(r)]);
   if (ret.length) {
     lignes.push([], ['Retards'], ['Salarié', 'Date', 'Minutes']);
     for (const r of ret.sort((x, y) => rang(x.ouvrier_id) - rang(y.ouvrier_id) || (x.jour < y.jour ? -1 : 1))) lignes.push([nomO(r.ouvrier_id), fr(r.jour), String(r.minutes)]);
@@ -1052,7 +1089,7 @@ function rendreGrille() {
       const par = r => r.maj_par ? `Placé par ${r.maj_par} le ${new Date(r.maj_le).toLocaleString('fr-FR')}\n` : '';
       const tAbs = abs.map(r => { const lib = libelleAbs(r), p = r.periode;
         return `<div class="tag abs" title="${esc(par(r))}Cliquer pour retirer" style="background:${COUL_ABS[r.libelle] || COUL_ABS.Absent}"
-          onclick="event.stopPropagation();retirerAbsence('${o.id}','${jour}','${p}')">${esc(lib)}${p === 'J' ? '' : compact ? (p === 'M' ? ' (mat.)' : ' (a-m)') : `<small>${PERIODES[p]}</small>`}</div>`; }).join('');
+          onclick="event.stopPropagation();retirerAbsence('${o.id}','${jour}','${p}')">${esc(lib)}${p === 'J' ? '' : p === 'H' ? (compact ? ` (${horaireFr(r.horaire)})` : `<small>${horaireFr(r.horaire)}</small>`) : compact ? (p === 'M' ? ' (mat.)' : ' (a-m)') : `<small>${PERIODES[p]}</small>`}</div>`; }).join('');
       const tags = (d.affect[k] || []).map(trouverAction).filter(Boolean).map(t => {
         const r = placee(o.id, jour, t.ac.id);
         const prise = sel?.src && sel.src.oid === o.id && sel.src.jour === jour && sel.src.aid === t.ac.id;

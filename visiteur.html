@@ -41,6 +41,7 @@
 const URL_BASE = 'https://smwfxexxsefqdgmityzk.supabase.co', CLE_API = 'sb_publishable_MDDR8X09JTUkSfN9YtciCA_KQ4VFDwd';
 const cle = new URLSearchParams(location.search).get('cle') || '';
 const JOURS = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'], PERIODES = { M: 'Matin', A: 'Après-midi' };
+const hFr = t => { const [h, m] = t.split(':'); return +h + 'h' + (m === '00' ? '' : m); };
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ymd = dt => `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 const plusJours = (dt, n) => { const r = new Date(dt); r.setDate(r.getDate() + n); return r; };
@@ -93,7 +94,7 @@ function afficher(p) {
     p.ouvriers.map(o => `<tr><td><b>${esc(o.nom)}</b></td>${vus.map(x => {
       const k = o.id + '|' + x.j;
       const a = (abs[k] || []).sort((u, v) => (u.periode > v.periode ? 1 : -1))
-        .map(r => `<div class="tag abs" ${r.libelle ? 'style="background:#c3b5e8"' : ''}>${esc(r.libelle || 'Absent')}${PERIODES[r.periode] ? `<small>${PERIODES[r.periode]}</small>` : ''}</div>`).join('');
+        .map(r => `<div class="tag abs" ${r.libelle ? 'style="background:#c3b5e8"' : ''}>${esc(r.libelle || 'Absent')}${r.periode === 'H' && r.horaire ? `<small>${esc(r.horaire.split('-').map(hFr).join(' – '))}</small>` : PERIODES[r.periode] ? `<small>${PERIODES[r.periode]}</small>` : ''}</div>`).join('');
       const t = (aff[k] || []).map(r => `<div class="tag" style="background:${esc(r.couleur)}">${esc(r.affaire)}<small>${esc(r.action)}</small></div>`).join('');
       const nt = (notes[k] || []).map(r => `<div class="note">📝 ${esc(r.texte)}</div>`).join('');
       const fe = ferie(x.j) && !a && !t ? '<span class="ferie-lib">Férié</span>' : '';
