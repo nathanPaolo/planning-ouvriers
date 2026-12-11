@@ -199,7 +199,7 @@ const GRIS_CLOTURE = '#e3e3e3'; // couleur unique des affaires clôturées
 const JOURS = ['Lun','Mar','Mer','Jeu','Ven','Sam'];
 // Motifs visibles de tous / motifs confidentiels (données de santé : RH et admin seulement, affichés « Absent » aux autres et sur le PDF)
 const MOTIFS_PUBLICS = ['Congés', 'RTT', 'Formation', 'Férié', 'Fermeture société'];
-const MOTIFS_CONFIDENTIELS = ['Maladie', 'Mi-temps thérapeutique', 'Accident du travail', 'Événement familial', 'Absence non autorisée', 'Autre absence'];
+const MOTIFS_CONFIDENTIELS = ['Maladie', 'Mi-temps thérapeutique', 'Accident du travail', 'Visite médicale', 'Événement familial', 'Absence non autorisée', 'Autre absence'];
 // « Autre absence » peut porter un motif écrit à la main : « Autre absence : rendez-vous administratif »
 const motifBase = m => m.startsWith('Autre absence') ? 'Autre absence' : m;
 const estConf = m => MOTIFS_CONFIDENTIELS.includes(motifBase(m));
