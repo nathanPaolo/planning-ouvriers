@@ -559,10 +559,18 @@ function chAbsence(oid, jour, motif, p, horaire) {
 const chRetraitAbsence = r => { const m = motifDe(r); return [...(m ? [{ t: 'absences_motifs', avant: m }] : []), { t: 'absences', avant: r }]; };
 const libelleSel = () => sel.type === 'action' ? nomA(sel.id) : sel.type === 'note' ? 'Note' : sel.type === 'deplacer' ? 'Déplacer' : texteAbs(estConf(sel.motif) ? (rh ? sel.motif : 'Absent') : sel.motif, sel.periode) + (heuresSel() && sel.horaire ? ' ' + horaireFr(sel.horaire) : '');
 // Ce qu'il faut pour que la sélection soit sur cette case ([] si elle y est déjà)
+// Fermeture société et férié sont prioritaires : une autre absence ne les remplace pas
+const PRIORITAIRES = ['Fermeture société', 'Férié'];
+const bloquee = (oid, jour) => sel.type === 'absence' && !PRIORITAIRES.includes(sel.motif)
+  && rows.absences.some(r => r.ouvrier_id === oid && r.jour === jour && PRIORITAIRES.includes(r.libelle));
 function chPoser(oid, jour) {
   if (sel.type === 'action') return placee(oid, jour, sel.id) ? [] : [{ t: 'affectations', apres: affectation(oid, jour, sel.id) }];
+  if (bloquee(oid, jour)) return [];
   const r = absence(oid, jour, sel.periode);
-  return r && (motifDe(r)?.motif || r.libelle) === sel.motif && (sel.periode !== 'H' || r.horaire === sel.horaire) ? [] : chAbsence(oid, jour, sel.motif, sel.periode, sel.horaire);
+  if (r && (motifDe(r)?.motif || r.libelle) === sel.motif && (sel.periode !== 'H' || r.horaire === sel.horaire)) return [];
+  // Absence à la journée : les affaires de la case sont retirées
+  const aff = sel.periode === 'J' ? rows.affectations.filter(a => a.ouvrier_id === oid && a.jour === jour).map(avant => ({ t: 'affectations', avant })) : [];
+  return [...chAbsence(oid, jour, sel.motif, sel.periode, sel.horaire), ...aff];
 }
 // Clic : pose la sélection, ou la retire si elle y est déjà. Maj+clic : remplit le rectangle depuis la case cliquée avant.
 function clicCase(ev, oid, jour) {
@@ -583,6 +591,7 @@ function clicCase(ev, oid, jour) {
   }
   if (ev.shiftKey && dernierClic) return remplirRectangle(dernierClic, { oid, jour });
   dernierClic = { oid, jour };
+  if (bloquee(oid, jour)) return alert(`${nomO(oid)} le ${fr(jour)} : la fermeture société (ou le férié) est prioritaire, l'absence n'est pas posée.`);
   const ch = chPoser(oid, jour);
   if (ch.length) return modifier(ch, `${libelleSel()} placé sur ${nomO(oid)} le ${fr(jour)}`);
   if (heuresSel()) return; // même horaire : rien à changer
@@ -689,6 +698,7 @@ async function poserPeriode() {
     const f = q => q.in('ouvrier_id', ids).gte('jour', du).lte('jour', au);
     for (const r of await toutes('absences', f)) appliquerLocal({ t: 'absences', apres: r });
     if (rh) for (const r of await toutes('absences_motifs', f)) appliquerLocal({ t: 'absences_motifs', apres: r });
+    for (const r of await toutes('affectations', f)) appliquerLocal({ t: 'affectations', apres: r }); // pour retirer les affaires de la période
   } catch (e) { return alert('Lecture impossible : ' + e.message); }
   const ch = []; let n = 0;
   for (let j = new Date(du + 'T12:00'); ymd(j) <= au; j.setDate(j.getDate() + 1)) {
